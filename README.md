@@ -16,6 +16,25 @@
 - **系统集成**：Windows SMTC 系统媒体控制（键盘媒体键，锁屏与音量弹层显示曲目与封面）
 - **外观**：0–255 灰阶主题（深色 / 浅色 / 跟随系统）；Ctrl `+` / `-` / `0` 界面缩放（80–150%）；播放中标题 shimmer 效果
 
+## 界面预览
+
+| 播放与队列 | 专辑网格 |
+|:---:|:---:|
+| <img src="docs/screenshots/playing.png" width="100%"> | <img src="docs/screenshots/albums.png" width="100%"> |
+| 标题 shimmer、当前曲目居中跟随、可拖动宽度与高度 | 封面按原图比例显示 |
+
+| 专辑详情 | 艺术家 |
+|:---:|:---:|
+| <img src="docs/screenshots/album-detail.png" width="100%"> | <img src="docs/screenshots/artists.png" width="100%"> |
+
+| 流派 | 搜索 |
+|:---:|:---:|
+| <img src="docs/screenshots/genres.png" width="100%"> | <img src="docs/screenshots/search.png" width="100%"> |
+
+| 悬浮播放组（悬停展开） | 浅色主题 |
+|:---:|:---:|
+| <img src="docs/screenshots/quick-actions.png" width="100%"> | <img src="docs/screenshots/light.png" width="100%"> |
+
 ## 技术栈
 
 | 层 | 选型 |
