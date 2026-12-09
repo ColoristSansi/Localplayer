@@ -1,0 +1,307 @@
+import { open } from "@tauri-apps/plugin-dialog";
+import { Loader2, Play, Shuffle } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
+
+import { PlayerQueuePanel } from "@/components/player-queue-panel";
+import { SettingsDialog } from "@/components/settings-dialog";
+import { TopBar, type NavKind } from "@/components/top-bar";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import {
+  AlbumDetailView,
+  AlbumsView,
+  ArtistDetailView,
+  ArtistsView,
+  GenreDetailView,
+  GenresView,
+  LibraryEmpty,
+  SearchView,
+  TracksView,
+  type ViewActions,
+} from "@/components/views";
+import { useLibrary } from "@/hooks/use-library";
+import { usePlayer } from "@/hooks/use-player";
+import { useZoom } from "@/hooks/use-zoom";
+import { api, initAppInfo, type AppInfo } from "@/lib/api";
+import { groupAlbums, groupArtists, groupGenres, searchAll } from "@/lib/library";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+
+type View =
+  | { kind: "tracks" }
+  | { kind: "albums" }
+  | { kind: "album"; key: string }
+  | { kind: "artists" }
+  | { kind: "artist"; name: string }
+  | { kind: "genres" }
+  | { kind: "genre"; name: string };
+
+function navKindOf(v: View): NavKind {
+  switch (v.kind) {
+    case "albums":
+    case "album":
+      return "albums";
+    case "artists":
+    case "artist":
+      return "artists";
+    case "genres":
+    case "genre":
+      return "genres";
+    default:
+      return "tracks";
+  }
+}
+
+export default function App() {
+  const library = useLibrary();
+  const player = usePlayer();
+  const zoom = useZoom();
+  const [info, setInfo] = useState<AppInfo | null>(null);
+  const [booted, setBooted] = useState(false);
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [view, setView] = useState<View>({ kind: "tracks" });
+  const [history, setHistory] = useState<View[]>([]);
+  const [query, setQuery] = useState("");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const { tracks, folders, scanning, progress, refresh } = library;
+  const albums = useMemo(() => groupAlbums(tracks), [tracks]);
+  const artists = useMemo(() => groupArtists(tracks), [tracks]);
+  const genres = useMemo(() => groupGenres(tracks), [tracks]);
+  const currentId = player.snap?.current?.id ?? null;
+  const playing = player.snap?.playing ?? false;
+
+  useEffect(() => {
+    initAppInfo()
+      .then((i) => {
+        setInfo(i);
+        setBooted(true);
+      })
+      .catch((e) => {
+        setBootError(String(e));
+      });
+  }, []);
+
+  // 空格键播放/暂停
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== "Space" || e.repeat) return;
+      const el = e.target as HTMLElement | null;
+      if (el?.closest("input, textarea, select, button, [contenteditable='true']")) return;
+      e.preventDefault();
+      player.toggle();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [player]);
+
+  const navigate = useCallback(
+    (v: View) => {
+      setHistory((h) => [...h, view]);
+      setView(v);
+      setQuery("");
+    },
+    [view],
+  );
+
+  const goBack = () => {
+    if (!history.length) return;
+    setView(history[history.length - 1]);
+    setHistory(history.slice(0, -1));
+    setQuery("");
+  };
+
+  const goRoot = (kind: NavKind) => {
+    setView({ kind } as View);
+    setHistory([]);
+    setQuery("");
+  };
+
+  const actions: ViewActions = useMemo(
+    () => ({
+      play: (list, start) => {
+        player.playList(list, start).catch((e) => toast.error(`播放失败：${e}`));
+      },
+      playShuffled: (list) => {
+        player.playShuffled(list).catch((e) => toast.error(`播放失败：${e}`));
+      },
+      enqueue: (list) => {
+        player
+          .enqueue(list)
+          .then(() => toast.success(`已加入播放队列 · ${list.length} 首`))
+          .catch((e) => toast.error(`加入队列失败：${e}`));
+      },
+      openAlbum: (key) => navigate({ kind: "album", key }),
+      openArtist: (name) => navigate({ kind: "artist", name }),
+      openGenre: (name) => navigate({ kind: "genre", name }),
+      back: goBack,
+      canGoBack: history.length > 0,
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [player, navigate, history.length],
+  );
+
+  const pickFolder = async () => {
+    try {
+      const dir = await open({ directory: true, multiple: false, title: "选择音乐文件夹" });
+      if (typeof dir === "string") {
+        await api.addFolder(dir);
+        await refresh();
+        toast.success("已添加文件夹，正在扫描…");
+      }
+    } catch (e) {
+      toast.error(`添加文件夹失败：${e}`);
+    }
+  };
+
+  const removeFolder = async (path: string) => {
+    if (!window.confirm(`从曲库移除该文件夹？\n${path}`)) return;
+    try {
+      await api.removeFolder(path);
+      await refresh();
+    } catch (e) {
+      toast.error(`移除失败：${e}`);
+    }
+  };
+
+  const rescan = () => {
+    api.rescan().catch((e) => toast.error(`扫描失败：${e}`));
+  };
+
+  const libraryEmpty = tracks.length === 0;
+  const activeKind = navKindOf(view);
+
+  const album = view.kind === "album" ? albums.find((a) => a.key === view.key) : undefined;
+  const artist = view.kind === "artist" ? artists.find((a) => a.name === view.name) : undefined;
+  const genre = view.kind === "genre" ? genres.find((g) => g.name === view.name) : undefined;
+  const searchActive = query.trim().length > 0;
+
+  // 右下角悬浮组作用的曲目集合（列表页与搜索结果页）
+  const floatingTracks = searchActive
+    ? searchAll(tracks, query).tracks
+    : view.kind === "tracks" && !libraryEmpty
+      ? tracks
+      : null;
+
+  let content: React.ReactNode;
+  if (!booted) {
+    content = (
+      <div className="grid h-full place-items-center text-xs text-muted-foreground">
+        {bootError ? `初始化失败：${bootError}` : <Loader2 className="size-5 animate-spin" />}
+      </div>
+    );
+  } else if (searchActive) {
+    content = (
+      <SearchView
+        tracks={tracks}
+        query={query}
+        currentId={currentId}
+        playing={playing}
+        actions={actions}
+      />
+    );
+  } else if (libraryEmpty) {
+    content = <LibraryEmpty hasFolders={folders.length > 0} scanning={scanning} onPickFolder={pickFolder} />;
+  } else if (view.kind === "albums" || (view.kind === "album" && !album)) {
+    content = <AlbumsView albums={albums} actions={actions} />;
+  } else if (view.kind === "album" && album) {
+    content = (
+      <AlbumDetailView album={album} currentId={currentId} playing={playing} actions={actions} />
+    );
+  } else if (view.kind === "artists" || (view.kind === "artist" && !artist)) {
+    content = <ArtistsView artists={artists} actions={actions} />;
+  } else if (view.kind === "artist" && artist) {
+    content = (
+      <ArtistDetailView
+        artist={artist}
+        albums={albums}
+        currentId={currentId}
+        playing={playing}
+        actions={actions}
+      />
+    );
+  } else if (view.kind === "genres" || (view.kind === "genre" && !genre)) {
+    content = <GenresView genres={genres} actions={actions} />;
+  } else if (view.kind === "genre" && genre) {
+    content = (
+      <GenreDetailView genre={genre} currentId={currentId} playing={playing} actions={actions} />
+    );
+  } else {
+    content = (
+      <TracksView tracks={tracks} currentId={currentId} playing={playing} actions={actions} />
+    );
+  }
+
+  return (
+    <div className="flex h-screen min-h-0 overflow-hidden bg-background text-foreground">
+      <PlayerQueuePanel player={player} />
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <TopBar
+          active={activeKind}
+          onNavigate={goRoot}
+          query={query}
+          onQueryChange={setQuery}
+          scanning={scanning}
+          progress={progress}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+        <main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+          <ScrollArea className="min-h-0 flex-1">
+            <div className={cn("px-3", floatingTracks && floatingTracks.length > 0 ? "pb-20" : "pb-3")}>
+              {content}
+            </div>
+          </ScrollArea>
+          {floatingTracks && floatingTracks.length > 0 && (
+            <div className="pointer-events-none absolute right-4 bottom-4 z-20">
+              <div className="group pointer-events-auto flex flex-col items-end gap-1.5">
+                <div className="pointer-events-none flex translate-y-2 flex-col items-end gap-1.5 opacity-0 transition-all duration-150 group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100">
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    className="rounded-full shadow-lg"
+                    onClick={() => actions.playShuffled(floatingTracks)}
+                  >
+                    <Shuffle /> 随机播放
+                  </Button>
+                  <Button
+                    size="xs"
+                    className="rounded-full shadow-lg"
+                    onClick={() => actions.play(floatingTracks, 0)}
+                  >
+                    <Play /> 播放全部
+                  </Button>
+                </div>
+                <Button
+                  size="icon"
+                  className="size-10 rounded-full shadow-lg"
+                  onClick={() => actions.play(floatingTracks, 0)}
+                  aria-label="播放全部"
+                >
+                  <Play className="size-4 fill-current" />
+                </Button>
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
+      <SettingsDialog
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        info={info}
+        folders={folders}
+        scanning={scanning}
+        progress={progress}
+        onPickFolder={pickFolder}
+        onRemoveFolder={removeFolder}
+        onRescan={rescan}
+        onRevealDataDir={() => {
+          if (info) api.reveal(info.data_dir).catch(() => {});
+        }}
+        zoom={zoom.zoom}
+        zoomIn={zoom.zoomIn}
+        zoomOut={zoom.zoomOut}
+        zoomReset={zoom.zoomReset}
+      />
+    </div>
+  );
+}

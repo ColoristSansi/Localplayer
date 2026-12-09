@@ -1,0 +1,8 @@
+node_modules
+dist
+src-tauri/target
+src-tauri/gen
+*.local
+# 本地验收截图与测试音频（不入库）
+shots/
+sample-music/

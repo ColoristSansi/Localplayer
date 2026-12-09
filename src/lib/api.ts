@@ -1,0 +1,95 @@
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+
+export type RepeatMode = "off" | "all" | "one";
+
+export interface Track {
+  id: number;
+  path: string;
+  title: string;
+  artist: string;
+  album: string;
+  album_artist: string;
+  genre: string;
+  track_no: number | null;
+  disc_no: number | null;
+  duration_ms: number;
+  cover: string | null;
+  added_at: number;
+}
+
+export interface QueueTrack {
+  id: number;
+  path: string;
+  title: string;
+  artist: string;
+  album: string;
+  cover: string | null;
+  duration_ms: number;
+}
+
+export interface PlayerSnapshot {
+  playing: boolean;
+  position_ms: number;
+  volume: number;
+  repeat: RepeatMode;
+  shuffle: boolean;
+  index: number;
+  queue: QueueTrack[];
+  current: QueueTrack | null;
+}
+
+export interface AppInfo {
+  version: string;
+  data_dir: string;
+  covers_dir: string;
+}
+
+export interface ScanSummary {
+  added: number;
+  updated: number;
+  removed: number;
+  total: number;
+  errors: string[];
+}
+
+export interface ScanProgress {
+  scanned: number;
+  total: number;
+}
+
+let coversDir = "";
+export function coverSrc(cover: string | null): string | null {
+  if (!cover || !coversDir) return null;
+  return convertFileSrc(`${coversDir}\\${cover}`);
+}
+
+export async function initAppInfo(): Promise<AppInfo> {
+  const info = await invoke<AppInfo>("get_app_info");
+  coversDir = info.covers_dir;
+  return info;
+}
+
+export const api = {
+  listTracks: () => invoke<Track[]>("list_tracks"),
+  listFolders: () => invoke<string[]>("list_folders"),
+  addFolder: (path: string) => invoke<void>("add_folder", { path }),
+  removeFolder: (path: string) => invoke<void>("remove_folder", { path }),
+  rescan: () => invoke<void>("rescan"),
+  isScanning: () => invoke<boolean>("is_scanning"),
+  reveal: (path: string) => invoke<void>("reveal_in_explorer", { path }),
+
+  state: () => invoke<PlayerSnapshot>("player_state"),
+  playQueue: (ids: number[], start: number) => invoke<void>("play_queue", { ids, start }),
+  playShuffled: (ids: number[]) => invoke<void>("play_shuffled", { ids }),
+  enqueue: (ids: number[]) => invoke<void>("enqueue", { ids }),
+  toggle: () => invoke<void>("toggle_play"),
+  next: () => invoke<void>("next_track"),
+  prev: () => invoke<void>("prev_track"),
+  seek: (ms: number) => invoke<void>("seek", { ms }),
+  setVolume: (volume: number) => invoke<void>("set_volume", { volume }),
+  setRepeat: (mode: RepeatMode) => invoke<void>("set_repeat", { mode }),
+  setShuffle: (on: boolean) => invoke<void>("set_shuffle", { on }),
+  queueRemove: (index: number) => invoke<void>("queue_remove", { index }),
+  queueJump: (index: number) => invoke<void>("queue_jump", { index }),
+  queueClear: () => invoke<void>("queue_clear"),
+};

@@ -1,0 +1,313 @@
+mod db;
+mod player;
+mod scan;
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+use player::{PlayerEngine, PlayerSnapshot, QueueTrack, Repeat};
+
+pub struct AppState {
+    pub db_path: PathBuf,
+    pub covers_dir: PathBuf,
+    pub engine: Arc<PlayerEngine>,
+    pub scanning: Arc<AtomicBool>,
+}
+
+#[derive(Serialize)]
+struct AppInfo {
+    version: String,
+    data_dir: String,
+    covers_dir: String,
+}
+
+fn ok<T>(r: anyhow::Result<T>) -> Result<T, String> {
+    r.map_err(|e| e.to_string())
+}
+
+// ---------- 曲库 ----------
+
+#[tauri::command]
+fn list_tracks(state: State<'_, AppState>) -> Result<Vec<db::Track>, String> {
+    let conn = ok(db::connect(&state.db_path))?;
+    ok(db::list_tracks(&conn))
+}
+
+#[tauri::command]
+fn get_app_info(state: State<'_, AppState>) -> AppInfo {
+    AppInfo {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        data_dir: state.db_path.parent().unwrap_or(&state.db_path).display().to_string(),
+        covers_dir: state.covers_dir.display().to_string(),
+    }
+}
+
+#[tauri::command]
+fn list_folders(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    let conn = ok(db::connect(&state.db_path))?;
+    ok(db::list_folders(&conn))
+}
+
+#[tauri::command]
+fn add_folder(app: AppHandle, state: State<'_, AppState>, path: String) -> Result<(), String> {
+    if !std::path::Path::new(&path).is_dir() {
+        return Err("不是有效的文件夹".into());
+    }
+    let conn = ok(db::connect(&state.db_path))?;
+    ok(db::add_folder(&conn, &path))?;
+    spawn_scan(&app, &state);
+    Ok(())
+}
+
+#[tauri::command]
+fn remove_folder(app: AppHandle, state: State<'_, AppState>, path: String) -> Result<(), String> {
+    let conn = ok(db::connect(&state.db_path))?;
+    ok(db::remove_folder(&conn, &path))?;
+    ok(db::delete_tracks_under(&conn, &path))?;
+    let _ = app.emit("library:changed", ());
+    Ok(())
+}
+
+#[tauri::command]
+fn rescan(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    spawn_scan(&app, &state);
+    Ok(())
+}
+
+#[tauri::command]
+fn is_scanning(state: State<'_, AppState>) -> bool {
+    state.scanning.load(Ordering::SeqCst)
+}
+
+#[tauri::command]
+fn reveal_in_explorer(path: String) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(format!("/select,{path}"))
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
+fn spawn_scan(app: &AppHandle, state: &AppState) {
+    if state.scanning.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let db_path = state.db_path.clone();
+    let covers_dir = state.covers_dir.clone();
+    let scanning = state.scanning.clone();
+    let app = app.clone();
+    std::thread::spawn(move || run_scan(app, db_path, covers_dir, scanning));
+}
+
+fn run_scan(
+    app: AppHandle,
+    db_path: PathBuf,
+    covers_dir: PathBuf,
+    scanning: Arc<AtomicBool>,
+) {
+    let has_folders = db::connect(&db_path)
+        .and_then(|c| db::list_folders(&c))
+        .map(|f| !f.is_empty())
+        .unwrap_or(false);
+    if !has_folders {
+        scanning.store(false, Ordering::SeqCst);
+        return;
+    }
+    let app2 = app.clone();
+    let result = scan::scan(&db_path, &covers_dir, move |scanned, total| {
+        let _ = app2.emit(
+            "scan:progress",
+            serde_json::json!({ "scanned": scanned, "total": total }),
+        );
+    });
+    scanning.store(false, Ordering::SeqCst);
+    match result {
+        Ok(summary) => {
+            let _ = app.emit("scan:done", summary);
+        }
+        Err(e) => {
+            let _ = app.emit("scan:done", serde_json::json!({ "error": e.to_string() }));
+        }
+    }
+}
+
+// ---------- 播放 ----------
+
+fn resolve_queue(state: &AppState, ids: &[i64]) -> Result<Vec<QueueTrack>, String> {
+    let conn = ok(db::connect(&state.db_path))?;
+    let tracks = ok(db::tracks_by_ids(&conn, ids))?;
+    Ok(tracks.iter().map(QueueTrack::from_track).collect())
+}
+
+#[tauri::command]
+fn player_state(state: State<'_, AppState>) -> PlayerSnapshot {
+    state.engine.snapshot()
+}
+
+#[tauri::command]
+fn play_queue(state: State<'_, AppState>, ids: Vec<i64>, start: usize) -> Result<(), String> {
+    let queue = resolve_queue(&state, &ids)?;
+    ok(state.engine.play_queue(queue, start))
+}
+
+#[tauri::command]
+fn play_shuffled(state: State<'_, AppState>, ids: Vec<i64>) -> Result<(), String> {
+    let queue = resolve_queue(&state, &ids)?;
+    ok(state.engine.play_shuffled(queue))
+}
+
+#[tauri::command]
+fn enqueue(state: State<'_, AppState>, ids: Vec<i64>) -> Result<(), String> {
+    let queue = resolve_queue(&state, &ids)?;
+    ok(state.engine.enqueue(queue))
+}
+
+#[tauri::command]
+fn toggle_play(state: State<'_, AppState>) -> Result<(), String> {
+    ok(state.engine.toggle())
+}
+
+#[tauri::command]
+fn next_track(state: State<'_, AppState>) -> Result<(), String> {
+    ok(state.engine.next())
+}
+
+#[tauri::command]
+fn prev_track(state: State<'_, AppState>) -> Result<(), String> {
+    ok(state.engine.prev())
+}
+
+#[tauri::command]
+fn seek(state: State<'_, AppState>, ms: u64) -> Result<(), String> {
+    ok(state.engine.seek_ms(ms))
+}
+
+#[tauri::command]
+fn set_volume(state: State<'_, AppState>, volume: f32) -> Result<(), String> {
+    ok(state.engine.set_volume(volume))
+}
+
+#[tauri::command]
+fn set_repeat(state: State<'_, AppState>, mode: String) -> Result<(), String> {
+    let r = match mode.as_str() {
+        "off" => Repeat::Off,
+        "all" => Repeat::All,
+        "one" => Repeat::One,
+        _ => return Err("无效的循环模式".into()),
+    };
+    state.engine.set_repeat(r);
+    Ok(())
+}
+
+#[tauri::command]
+fn set_shuffle(state: State<'_, AppState>, on: bool) -> Result<(), String> {
+    state.engine.set_shuffle(on);
+    Ok(())
+}
+
+#[tauri::command]
+fn queue_remove(state: State<'_, AppState>, index: usize) -> Result<(), String> {
+    ok(state.engine.remove_index(index))
+}
+
+#[tauri::command]
+fn queue_jump(state: State<'_, AppState>, index: usize) -> Result<(), String> {
+    ok(state.engine.jump_to(index))
+}
+
+#[tauri::command]
+fn queue_clear(state: State<'_, AppState>) -> Result<(), String> {
+    state.engine.clear_queue();
+    Ok(())
+}
+
+// ---------- 启动 ----------
+
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let data_dir = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&data_dir)?;
+            let covers_dir = data_dir.join("covers");
+            std::fs::create_dir_all(&covers_dir)?;
+            let db_path = data_dir.join("library.db");
+            db::init(&db_path)?;
+
+            let engine = PlayerEngine::new(db_path.clone(), covers_dir.clone());
+            engine.restore();
+            engine.init_audio();
+
+            if let Some(window) = app.get_webview_window("main") {
+                match window.hwnd() {
+                    Ok(h) => engine.init_smtc(h.0),
+                    Err(e) => eprintln!("获取窗口句柄失败，SMTC 不可用: {e}"),
+                }
+                if let Some(icon) = app.default_window_icon() {
+                    let _ = window.set_icon(icon.clone());
+                }
+            }
+
+            let scanning = Arc::new(AtomicBool::new(false));
+            let covers_for_scan = covers_dir.clone();
+            app.manage(AppState {
+                db_path: db_path.clone(),
+                covers_dir,
+                engine: engine.clone(),
+                scanning: scanning.clone(),
+            });
+
+            let tick_engine = engine.clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_millis(250));
+                tick_engine.tick();
+            });
+
+            // 启动后 1.2s 触发一次增量扫描（等前端就绪）
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(1200));
+                run_scan(handle, db_path, covers_for_scan, scanning);
+            });
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            list_tracks,
+            get_app_info,
+            list_folders,
+            add_folder,
+            remove_folder,
+            rescan,
+            is_scanning,
+            reveal_in_explorer,
+            player_state,
+            play_queue,
+            play_shuffled,
+            enqueue,
+            toggle_play,
+            next_track,
+            prev_track,
+            seek,
+            set_volume,
+            set_repeat,
+            set_shuffle,
+            queue_remove,
+            queue_jump,
+            queue_clear
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}
