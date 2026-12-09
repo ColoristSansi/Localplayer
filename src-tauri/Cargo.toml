@@ -2,7 +2,8 @@
 name = "localplayer"
 version = "0.6.0"
 description = "Localplayer 本地音乐播放器"
-authors = ["Localplayer"]
+authors = ["ColoristSansi"]
+license = "MIT"
 edition = "2021"
 
 [lib]
