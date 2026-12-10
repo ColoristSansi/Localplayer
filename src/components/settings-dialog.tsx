@@ -155,6 +155,16 @@ export function SettingsDialog({
           </Row>
 
           <Row label="配色方案" className="py-1.5">
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              className="size-6"
+              onClick={() => setAdvancedOpen(true)}
+              aria-label="高级配色"
+              title="高级配色"
+            >
+              <SlidersHorizontal />
+            </Button>
             <Select
               value={colorTheme}
               onValueChange={(v) =>
@@ -182,16 +192,6 @@ export function SettingsDialog({
                 })}
               </SelectContent>
             </Select>
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              className="size-6"
-              onClick={() => setAdvancedOpen(true)}
-              aria-label="高级配色"
-              title="高级配色"
-            >
-              <SlidersHorizontal />
-            </Button>
           </Row>
 
           <Row label="质感">
