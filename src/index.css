@@ -384,8 +384,7 @@
 }
 
 /* 雾紫薰衣草（F） */
-[data-theme="dusk"] {
-  --background: #f7f5fb;
+[data-theme="dusk"] {  --background: #f7f5fb;
   --foreground: #221c2e;
   --card: #fdfcff;
   --card-foreground: #221c2e;
@@ -445,6 +444,130 @@
   --sidebar-ring: #8577b5;
 }
 
+/* 丝绒巧克力（Velvet Chocolate） */
+[data-theme="velvet"] {
+  --background: #f1eae3;
+  --foreground: #1c1116;
+  --card: #fbf6f0;
+  --card-foreground: #1c1116;
+  --popover: #fffdf9;
+  --popover-foreground: #1c1116;
+  --primary: #1c1116;
+  --primary-foreground: #f1eae3;
+  --secondary: #e9dfd6;
+  --secondary-foreground: #1c1116;
+  --muted: #e9dfd6;
+  --muted-foreground: #6e5d52;
+  --accent: #dfd2c6;
+  --accent-foreground: #1c1116;
+  --destructive: #d92d2d;
+  --border: #d6c8bc;
+  --input: #d6c8bc;
+  --ring: #9c6b3c;
+  --brand: #7e5120;
+  --brand-foreground: #fff8ef;
+  --sidebar: #e6dcd2;
+  --sidebar-foreground: #1c1116;
+  --sidebar-primary: #1c1116;
+  --sidebar-primary-foreground: #f1eae3;
+  --sidebar-accent: #dfd2c6;
+  --sidebar-accent-foreground: #1c1116;
+  --sidebar-border: #d6c8bc;
+  --sidebar-ring: #9c6b3c;
+}
+[data-theme="velvet"].dark {
+  --background: #0d060f;
+  --foreground: #f2ece4;
+  --card: #1e2824;
+  --card-foreground: #f2ece4;
+  --popover: #2a1c17;
+  --popover-foreground: #f2ece4;
+  --primary: #f2ece4;
+  --primary-foreground: #14090c;
+  --secondary: #1c1512;
+  --secondary-foreground: #f2ece4;
+  --muted: #1c1512;
+  --muted-foreground: #a69a93;
+  --accent: #2e2019;
+  --accent-foreground: #f5efe8;
+  --destructive: #e5484d;
+  --border: #3c3029;
+  --input: #443529;
+  --ring: #9a6b3c;
+  --brand: #d2914e;
+  --brand-foreground: #1d1206;
+  --sidebar: #230000;
+  --sidebar-foreground: #f2ece4;
+  --sidebar-primary: #f2ece4;
+  --sidebar-primary-foreground: #14090c;
+  --sidebar-accent: #3a1210;
+  --sidebar-accent-foreground: #f2ece4;
+  --sidebar-border: #3c2a26;
+  --sidebar-ring: #9a6b3c;
+}
+
+/* 暗红风暴（Dark Red Storm） */
+[data-theme="storm"] {
+  --background: #f3eeee;
+  --foreground: #1c1111;
+  --card: #fbf8f8;
+  --card-foreground: #1c1111;
+  --popover: #fffdfc;
+  --popover-foreground: #1c1111;
+  --primary: #1c1111;
+  --primary-foreground: #f3eeee;
+  --secondary: #e9e1e1;
+  --secondary-foreground: #1c1111;
+  --muted: #e9e1e1;
+  --muted-foreground: #5e5555;
+  --accent: #e2d5d5;
+  --accent-foreground: #1c1111;
+  --destructive: #d92d2d;
+  --border: #d9cccc;
+  --input: #d9cccc;
+  --ring: #a13030;
+  --brand: #8e1515;
+  --brand-foreground: #fff5f3;
+  --sidebar: #ebe3e3;
+  --sidebar-foreground: #1c1111;
+  --sidebar-primary: #1c1111;
+  --sidebar-primary-foreground: #f3eeee;
+  --sidebar-accent: #e2d5d5;
+  --sidebar-accent-foreground: #1c1111;
+  --sidebar-border: #d9cccc;
+  --sidebar-ring: #a13030;
+}
+[data-theme="storm"].dark {
+  --background: #1c1515;
+  --foreground: #f2edec;
+  --card: #241c1c;
+  --card-foreground: #f2edec;
+  --popover: #2c2222;
+  --popover-foreground: #f2edec;
+  --primary: #f2edec;
+  --primary-foreground: #1c1515;
+  --secondary: #251b1b;
+  --secondary-foreground: #f2edec;
+  --muted: #251b1b;
+  --muted-foreground: #a39b99;
+  --accent: #331f1f;
+  --accent-foreground: #f5efee;
+  --destructive: #e5484d;
+  --border: #3b2c2c;
+  --input: #443232;
+  --ring: #a0332f;
+  --brand: #d9554a;
+  --brand-foreground: #1c0a08;
+  --sidebar: #2a0909;
+  --sidebar-foreground: #f2edec;
+  --sidebar-primary: #f2edec;
+  --sidebar-primary-foreground: #1c1515;
+  --sidebar-accent: #3d1211;
+  --sidebar-accent-foreground: #f2edec;
+  --sidebar-border: #3b2222;
+  --sidebar-ring: #a0332f;
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -496,3 +619,57 @@
     user-select: text;
   }
 }
+
+/* —— 质感与纹理 ——
+   --grain-opacity 全局颗粒浓度；--glow-opacity 封面光晕亮度；--glass-blur 浮层磨砂强度。 */
+:root {
+  --grain-opacity: 0.02;
+  --glow-opacity: 0.22;
+  --glass-blur: 16px;
+}
+[data-texture="light"] {
+  --grain-opacity: 0.038;
+  --glow-opacity: 0.32;
+}
+[data-texture="strong"] {
+  --grain-opacity: 0.058;
+  --glow-opacity: 0.42;
+}
+[data-texture="off"] {
+  --grain-opacity: 0;
+  --glow-opacity: 0;
+  --glass-blur: 0px;
+}
+
+/* 固定灰胶片颗粒（内联 SVG，无图片资源），覆盖背景与浮层 */
+.grain-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  pointer-events: none;
+  opacity: var(--grain-opacity);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 160px 160px;
+}
+
+/* 悬浮组磨砂底（颗粒关闭时恢复实底） */
+.fab-glass {
+  background-color: color-mix(in srgb, var(--secondary) 85%, transparent);
+  backdrop-filter: blur(var(--glass-blur));
+}
+[data-texture="off"] .fab-glass {
+  background-color: var(--secondary);
+  backdrop-filter: none;
+}
+[data-texture="off"] [data-slot="dropdown-menu-content"],
+[data-texture="off"] [data-slot="context-menu-content"],
+[data-texture="off"] [data-slot="popover-content"],
+[data-texture="off"] [data-slot="select-content"] {
+  background-color: var(--popover);
+  backdrop-filter: none;
+}
+[data-texture="off"] [data-slot="dialog-content"] {
+  background-color: var(--background);
+  backdrop-filter: none;
+}
+

@@ -1,6 +1,6 @@
 [package]
 name = "localplayer"
-version = "0.8.0"
+version = "0.9.0"
 description = "Localplayer 本地音乐播放器"
 authors = ["ColoristSansi"]
 license = "MIT"

@@ -1,6 +1,7 @@
 import { open } from "@tauri-apps/plugin-dialog";
-import { Loader2, MoreHorizontal, Play, Shuffle } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Loader2, MoreHorizontal } from "lucide-react";
+import { IconPlay, IconShuffle } from "@/components/transport-icons";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { PlayerQueuePanel } from "@/components/player-queue-panel";
@@ -22,10 +23,10 @@ import {
 import { useColorTheme } from "@/hooks/use-color-theme";
 import { useLibrary } from "@/hooks/use-library";
 import { usePlayer } from "@/hooks/use-player";
+import { useTexture } from "@/hooks/use-texture";
 import { useZoom } from "@/hooks/use-zoom";
 import { api, initAppInfo, type AppInfo } from "@/lib/api";
 import { groupAlbums, groupArtists, groupGenres, searchAll } from "@/lib/library";
-import { readPlayerStyle, savePlayerStyle, type PlayerStyle } from "@/lib/player-style";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -58,7 +59,9 @@ export default function App() {
   const library = useLibrary();
   const player = usePlayer();
   const zoom = useZoom();
-  const { colorTheme, setColorTheme, custom, randomize, setBase } = useColorTheme();
+  const { colorTheme, setColorTheme, custom, randomize, setBase, overrideToken, resetToken, resetMode } =
+    useColorTheme();
+  const { texture, setTexture } = useTexture();
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [booted, setBooted] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);
@@ -67,9 +70,6 @@ export default function App() {
   const [query, setQuery] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [fabOpen, setFabOpen] = useState(false);
-  const [playerStyle, setPlayerStyle] = useState<PlayerStyle>(readPlayerStyle);
-
-  useEffect(() => savePlayerStyle(playerStyle), [playerStyle]);
 
   const { tracks, folders, scanning, progress, refresh } = library;
   const folderCounts = useMemo(() => {
@@ -88,6 +88,14 @@ export default function App() {
   const genres = useMemo(() => groupGenres(tracks), [tracks]);
   const currentId = player.snap?.current?.id ?? null;
   const playing = player.snap?.playing ?? false;
+
+  // 音量（设置页调节；记忆上次非零音量用于取消静音）
+  const volumePct = Math.round((player.snap?.volume ?? 0.8) * 100);
+  const lastVolumeRef = useRef(0.8);
+  useEffect(() => {
+    const v = player.snap?.volume;
+    if (v && v > 0) lastVolumeRef.current = v;
+  }, [player.snap?.volume]);
 
   useEffect(() => {
     initAppInfo()
@@ -255,7 +263,7 @@ export default function App() {
 
   return (
     <div className="flex h-screen min-h-0 overflow-hidden bg-background text-foreground">
-      <PlayerQueuePanel player={player} playerStyle={playerStyle} />
+      <PlayerQueuePanel player={player} />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <TopBar
           active={activeKind}
@@ -286,30 +294,30 @@ export default function App() {
                   <Button
                     size="xs"
                     variant="secondary"
-                    className="rounded-full shadow-lg"
+                    className="fab-glass rounded-full shadow-lg"
                     onClick={() => {
                       setFabOpen(false);
                       actions.playShuffled(floatingTracks);
                     }}
                   >
-                    <Shuffle /> 随机播放
+                    <IconShuffle /> 随机播放
                   </Button>
                   <Button
                     size="xs"
                     variant="secondary"
-                    className="rounded-full shadow-lg"
+                    className="fab-glass rounded-full shadow-lg"
                     onClick={() => {
                       setFabOpen(false);
                       actions.play(floatingTracks, 0);
                     }}
                   >
-                    <Play /> 播放全部
+                    <IconPlay /> 播放全部
                   </Button>
                 </div>
                 <Button
                   variant="secondary"
                   size="icon"
-                  className="size-8 rounded-full shadow-lg"
+                  className="fab-glass size-8 rounded-full shadow-lg"
                   onClick={() => setFabOpen((v) => !v)}
                   aria-label="更多操作"
                   aria-expanded={fabOpen}
@@ -329,8 +337,11 @@ export default function App() {
         customTheme={custom}
         onRandomTheme={randomize}
         onCustomBaseChange={setBase}
-        playerStyle={playerStyle}
-        onPlayerStyleChange={setPlayerStyle}
+        onTokenOverride={overrideToken}
+        onTokenReset={resetToken}
+        onModeReset={resetMode}
+        texture={texture}
+        onTextureChange={setTexture}
         info={info}
         folders={folders}
         folderCounts={folderCounts}
@@ -346,7 +357,11 @@ export default function App() {
         zoomIn={zoom.zoomIn}
         zoomOut={zoom.zoomOut}
         zoomReset={zoom.zoomReset}
+        volume={volumePct}
+        onVolumeChange={(v) => player.setVolume(v / 100)}
+        onToggleMute={() => player.setVolume(volumePct > 0 ? 0 : lastVolumeRef.current)}
       />
+      <div className="grain-overlay" aria-hidden />
     </div>
   );
 }

@@ -6,20 +6,17 @@ import { Slider } from "@/components/ui/slider";
 import type { Player } from "@/hooks/use-player";
 import { coverSrc, type QueueTrack } from "@/lib/api";
 import { formatTime } from "@/lib/format";
-import type { PlayerStyle } from "@/lib/player-style";
 import { cn } from "@/lib/utils";
 import {
-  Pause,
-  Play,
-  Repeat,
-  Repeat1,
-  Shuffle,
-  SkipBack,
-  SkipForward,
-  Volume2,
-  VolumeX,
-  X,
-} from "lucide-react";
+  IconPause,
+  IconPlay,
+  IconRepeat,
+  IconRepeat1,
+  IconShuffle,
+  IconSkipBack,
+  IconSkipForward,
+} from "@/components/transport-icons";
+import { X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 const MIN_WIDTH = 260;
@@ -50,13 +47,23 @@ function BigCover({ track }: { track?: QueueTrack | null }) {
 
   if (src && !failed) {
     return (
-      <img
-        src={src}
-        onError={() => setFailed(true)}
-        draggable={false}
-        alt=""
-        className="max-h-full max-w-full rounded-lg object-contain shadow-lg"
-      />
+      <div className="relative flex h-full w-full items-center justify-center">
+        <img
+          src={src}
+          aria-hidden
+          draggable={false}
+          alt=""
+          className="pointer-events-none absolute inset-0 m-auto max-h-full max-w-full scale-110 object-contain"
+          style={{ opacity: "var(--glow-opacity, 0.22)", filter: "blur(42px) saturate(1.25)" }}
+        />
+        <img
+          src={src}
+          onError={() => setFailed(true)}
+          draggable={false}
+          alt=""
+          className="relative max-h-full max-w-full rounded-lg object-contain shadow-lg"
+        />
+      </div>
     );
   }
   return <BrandCover name={track?.title ?? "Localplayer"} className="h-full w-full rounded-lg" />;
@@ -64,10 +71,9 @@ function BigCover({ track }: { track?: QueueTrack | null }) {
 
 interface PlayerQueuePanelProps {
   player: Player;
-  playerStyle: PlayerStyle;
 }
 
-export function PlayerQueuePanel({ player, playerStyle }: PlayerQueuePanelProps) {
+export function PlayerQueuePanel({ player }: PlayerQueuePanelProps) {
   const snap = player.snap;
   const current = snap?.current ?? null;
   const queue = snap?.queue ?? [];
@@ -86,14 +92,8 @@ export function PlayerQueuePanel({ player, playerStyle }: PlayerQueuePanelProps)
   pctRef.current = pct;
 
   const [seekPreview, setSeekPreview] = useState<number | null>(null);
-  const [volumePreview, setVolumePreview] = useState<number | null>(null);
-  const [lastVolume, setLastVolume] = useState(0.8);
-  useEffect(() => {
-    if (snap && snap.volume > 0) setLastVolume(snap.volume);
-  }, [snap?.volume]);
 
   const position = seekPreview ?? snap?.position_ms ?? 0;
-  const volume = volumePreview ?? (snap?.volume ?? 0.8) * 100;
   const hasQueue = queue.length > 0;
 
   const currentItemRef = useRef<HTMLDivElement | null>(null);
@@ -142,26 +142,9 @@ export function PlayerQueuePanel({ player, playerStyle }: PlayerQueuePanelProps)
     window.addEventListener("pointerup", up);
   };
 
-  const mute = async () => {
-    if (volume > 0) {
-      setLastVolume(volume / 100);
-      await player.setVolume(0);
-    } else {
-      await player.setVolume(lastVolume || 0.8);
-    }
-  };
-
   const playerSection = (
-    <div
-      style={{ height: `${pct * 100}%` }}
-      className={cn("flex min-h-0 shrink-0 flex-col", playerStyle === "flat" ? "p-3" : "p-2")}
-    >
-      <div
-        className={cn(
-          "flex min-h-0 flex-1 flex-col",
-          playerStyle === "card" && "rounded-xl border bg-card p-2.5 shadow-md",
-        )}
-      >
+    <div style={{ height: `${pct * 100}%` }} className="flex min-h-0 shrink-0 flex-col p-3">
+      <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex min-h-0 flex-1 items-center justify-center">
           <BigCover track={current} />
         </div>
@@ -191,7 +174,7 @@ export function PlayerQueuePanel({ player, playerStyle }: PlayerQueuePanelProps)
               {formatTime(position)}/{formatTime(duration)}
             </span>
           </div>
-          <div className="flex items-center justify-between">
+          <div className="mx-auto flex w-full max-w-[200px] items-center justify-between">
             <Button
               variant="ghost"
               size="icon-xs"
@@ -199,10 +182,10 @@ export function PlayerQueuePanel({ player, playerStyle }: PlayerQueuePanelProps)
               onClick={() => player.setShuffle(!snap?.shuffle)}
               aria-label="随机播放"
             >
-              <Shuffle />
+              <IconShuffle />
             </Button>
             <Button variant="ghost" size="icon-sm" onClick={player.prev} aria-label="上一首">
-              <SkipBack />
+              <IconSkipBack />
             </Button>
             <Button
               size="icon"
@@ -211,14 +194,10 @@ export function PlayerQueuePanel({ player, playerStyle }: PlayerQueuePanelProps)
               disabled={!hasQueue}
               aria-label={playing ? "暂停" : "播放"}
             >
-              {playing ? (
-                <Pause className="size-4 fill-current" />
-              ) : (
-                <Play className="size-4 fill-current" />
-              )}
+              {playing ? <IconPause className="size-4" /> : <IconPlay className="size-4" />}
             </Button>
             <Button variant="ghost" size="icon-sm" onClick={player.next} aria-label="下一首">
-              <SkipForward />
+              <IconSkipForward />
             </Button>
             <Button
               variant="ghost"
@@ -229,24 +208,8 @@ export function PlayerQueuePanel({ player, playerStyle }: PlayerQueuePanelProps)
               }
               aria-label="循环模式"
             >
-              {repeat === "one" ? <Repeat1 /> : <Repeat />}
+              {repeat === "one" ? <IconRepeat1 /> : <IconRepeat />}
             </Button>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <Button variant="ghost" size="icon-xs" onClick={mute} aria-label="静音">
-              {volume <= 0 ? <VolumeX /> : <Volume2 />}
-            </Button>
-            <Slider
-              className={cn("flex-1", SLIM_SLIDER)}
-              value={[Math.round(volume)]}
-              max={100}
-              onValueChange={(v) => {
-                setVolumePreview(v[0]);
-                player.setVolume(v[0] / 100);
-              }}
-              onValueCommit={() => setVolumePreview(null)}
-              aria-label="音量"
-            />
           </div>
         </div>
       </div>
@@ -336,16 +299,9 @@ export function PlayerQueuePanel({ player, playerStyle }: PlayerQueuePanelProps)
       style={{ width }}
       className="relative flex h-full shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground"
     >
-      <div
-        className={cn(
-          "flex min-h-0 flex-1 flex-col",
-          playerStyle === "rail" && "m-1.5 overflow-hidden rounded-xl border bg-card shadow-md",
-        )}
-      >
-        {playerSection}
-        {resizeHandle}
-        {queueSection}
-      </div>
+      {playerSection}
+      {resizeHandle}
+      {queueSection}
 
       <div
         className="absolute inset-y-0 -right-0.5 w-1.5 cursor-col-resize transition-colors hover:bg-primary/30"

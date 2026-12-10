@@ -6,13 +6,26 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Slider } from "@/components/ui/slider";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { IconVolume, IconVolumeX } from "@/components/transport-icons";
 import { COLOR_THEMES, type ColorThemeId } from "@/hooks/use-color-theme";
+import { TEXTURE_LEVELS, type TextureLevel } from "@/hooks/use-texture";
 import type { AppInfo, ScanProgress } from "@/lib/api";
-import type { CustomTheme } from "@/lib/color";
-import { PLAYER_STYLES, type PlayerStyle } from "@/lib/player-style";
+import { TOKEN_KEYS, type CustomTheme, type TokenKey } from "@/lib/color";
 import { cn } from "@/lib/utils";
-import { ChevronRight, Dices, Folder, FolderPlus, RotateCw, X } from "lucide-react";
+import {
+  ChevronRight,
+  Dices,
+  Folder,
+  FolderPlus,
+  RotateCcw,
+  RotateCw,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 import { useTheme } from "next-themes";
 import { useState } from "react";
 
@@ -24,8 +37,11 @@ interface SettingsDialogProps {
   customTheme: CustomTheme | null;
   onRandomTheme: () => void;
   onCustomBaseChange: (hex: string) => void;
-  playerStyle: PlayerStyle;
-  onPlayerStyleChange: (style: PlayerStyle) => void;
+  onTokenOverride: (mode: "dark" | "light", key: TokenKey, hex: string) => void;
+  onTokenReset: (mode: "dark" | "light", key: TokenKey) => void;
+  onModeReset: (mode: "dark" | "light") => void;
+  texture: TextureLevel;
+  onTextureChange: (level: TextureLevel) => void;
   info: AppInfo | null;
   folders: string[];
   folderCounts: Record<string, number>;
@@ -39,6 +55,9 @@ interface SettingsDialogProps {
   zoomIn: () => void;
   zoomOut: () => void;
   zoomReset: () => void;
+  volume: number;
+  onVolumeChange: (v: number) => void;
+  onToggleMute: () => void;
 }
 
 const themeOptions = [
@@ -47,7 +66,27 @@ const themeOptions = [
   { value: "system", label: "跟随系统" },
 ] as const;
 
+const SWATCH_INPUT =
+  "size-4 cursor-pointer appearance-none rounded-sm border-0 bg-transparent p-0 [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:rounded-sm [&::-webkit-color-swatch]:border-0";
+
 const folderName = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
+
+function Row({
+  label,
+  children,
+  className,
+}: {
+  label: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={cn("flex min-h-10 items-center justify-between gap-3 py-1.5", className)}>
+      <span className="shrink-0 text-xs font-semibold">{label}</span>
+      <div className="flex min-w-0 items-center gap-1.5">{children}</div>
+    </div>
+  );
+}
 
 export function SettingsDialog({
   open,
@@ -57,8 +96,11 @@ export function SettingsDialog({
   customTheme,
   onRandomTheme,
   onCustomBaseChange,
-  playerStyle,
-  onPlayerStyleChange,
+  onTokenOverride,
+  onTokenReset,
+  onModeReset,
+  texture,
+  onTextureChange,
   info,
   folders,
   folderCounts,
@@ -72,142 +114,174 @@ export function SettingsDialog({
   zoomIn,
   zoomOut,
   zoomReset,
+  volume,
+  onVolumeChange,
+  onToggleMute,
 }: SettingsDialogProps) {
-  const { theme, setTheme } = useTheme();
+  const { theme, setTheme, resolvedTheme } = useTheme();
   const [foldersOpen, setFoldersOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+
+  const swatchOf = (id: string, swatch: { bg: string; card: string; brand: string }) =>
+    id === "custom" && customTheme
+      ? { bg: customTheme.dark.bg, card: customTheme.dark.card, brand: customTheme.dark.brand }
+      : swatch;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-xl">
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (!o) setAdvancedOpen(false);
+        onOpenChange(o);
+      }}
+    >
+      <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>设置</DialogTitle>
-          <DialogDescription>主题、音乐文件夹与曲库维护</DialogDescription>
+          <DialogDescription>外观、质感、缩放与曲库维护</DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-6">
-          <section>
-            <h3 className="mb-2 text-xs font-semibold">主题</h3>
-            <div className="flex gap-2">
-              {themeOptions.map((opt) => (
-                <Button
-                  key={opt.value}
-                  size="sm"
-                  className="text-xs"
-                  variant={theme === opt.value ? "secondary" : "outline"}
-                  onClick={() => setTheme(opt.value)}
-                >
-                  {opt.label}
-                </Button>
-              ))}
-            </div>
-          </section>
+        <div className="divide-y">
+          <Row label="主题">
+            <Select value={theme} onValueChange={setTheme}>
+              <SelectTrigger size="sm" className="h-7 w-[128px] text-xs" aria-label="主题模式">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">
+                {themeOptions.map((opt) => (
+                  <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                    {opt.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Row>
 
-          <section>
-            <h3 className="mb-2 text-xs font-semibold">配色方案</h3>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {COLOR_THEMES.map((t) => {
-                const sw =
-                  t.id === "custom" && customTheme
-                    ? {
-                        bg: customTheme.dark.bg,
-                        card: customTheme.dark.card,
-                        brand: customTheme.dark.brand,
-                      }
-                    : t.swatch;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    aria-pressed={colorTheme === t.id}
-                    onClick={() =>
-                      t.id === "custom" && !customTheme
-                        ? onRandomTheme()
-                        : onColorThemeChange(t.id)
-                    }
-                    className={cn(
-                      "flex items-center gap-2 rounded-md border px-2.5 py-2 text-left transition-colors",
-                      colorTheme === t.id
-                        ? "border-ring bg-accent/60"
-                        : "border-border hover:bg-accent/40",
-                    )}
-                  >
-                    <span className="flex shrink-0 gap-0.5">
-                      <i className="size-2.5 rounded-full border border-black/20" style={{ background: sw.bg }} />
-                      <i className="size-2.5 rounded-full border border-black/20" style={{ background: sw.card }} />
-                      <i className="size-2.5 rounded-full border border-black/20" style={{ background: sw.brand }} />
-                    </span>
-                    <span className="truncate text-xs">{t.name}</span>
-                  </button>
-                );
-              })}
-            </div>
-            <div className="mt-2 flex items-center gap-2">
-              <Button size="xs" variant="outline" onClick={onRandomTheme}>
-                <Dices /> 随机
-              </Button>
-              <label className="flex h-6 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-xs text-muted-foreground transition-colors hover:bg-accent/40">
-                <input
-                  type="color"
-                  value={customTheme?.base ?? "#fbbf24"}
-                  onChange={(e) => onCustomBaseChange(e.target.value)}
-                  className="size-3.5 cursor-pointer appearance-none rounded-sm border-0 bg-transparent p-0 [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:rounded-sm [&::-webkit-color-swatch]:border-0"
-                  aria-label="定制主色"
-                />
-                定制主色
-              </label>
-            </div>
-          </section>
-
-          <section>
-            <h3 className="mb-2 text-xs font-semibold">播放区样式</h3>
-            <div className="flex gap-2">
-              {PLAYER_STYLES.map((opt) => (
-                <Button
-                  key={opt.id}
-                  size="sm"
-                  className="text-xs"
-                  variant={playerStyle === opt.id ? "secondary" : "outline"}
-                  onClick={() => onPlayerStyleChange(opt.id)}
-                >
-                  {opt.name}
-                </Button>
-              ))}
-            </div>
-          </section>
-
-          <section>
-            <h3 className="mb-2 text-xs font-semibold">界面缩放</h3>
-            <div className="flex items-center gap-2">
-              <Button size="xs" variant="outline" onClick={zoomOut} aria-label="缩小">
-                −
-              </Button>
-              <span className="w-12 text-center text-xs tabular-nums">
-                {Math.round(zoom * 100)}%
-              </span>
-              <Button size="xs" variant="outline" onClick={zoomIn} aria-label="放大">
-                +
-              </Button>
-              <Button size="xs" variant="ghost" onClick={zoomReset}>
-                重置
-              </Button>
-              <span className="text-[10px] text-muted-foreground">Ctrl + / − / 0</span>
-            </div>
-          </section>
-
-          <section>
-            <button
-              type="button"
-              onClick={() => setFoldersOpen((v) => !v)}
-              className="mb-2 flex items-center gap-1 text-xs font-semibold transition-colors hover:text-muted-foreground"
-              aria-expanded={foldersOpen}
+          <Row label="配色方案" className="py-1.5">
+            <Select
+              value={colorTheme}
+              onValueChange={(v) =>
+                v === "custom" && !customTheme ? onRandomTheme() : onColorThemeChange(v as ColorThemeId)
+              }
             >
-              <ChevronRight
-                className={cn("size-3.5 transition-transform", foldersOpen && "rotate-90")}
+              <SelectTrigger size="sm" className="h-7 w-[136px] text-xs" aria-label="配色方案">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">
+                {COLOR_THEMES.map((t) => {
+                  const sw = swatchOf(t.id, t.swatch);
+                  return (
+                    <SelectItem key={t.id} value={t.id} className="text-xs">
+                      <span className="flex items-center gap-1.5">
+                        <span className="flex shrink-0 gap-0.5">
+                          <i className="size-2 rounded-full border border-black/20" style={{ background: sw.bg }} />
+                          <i className="size-2 rounded-full border border-black/20" style={{ background: sw.card }} />
+                          <i className="size-2 rounded-full border border-black/20" style={{ background: sw.brand }} />
+                        </span>
+                        <span>{t.name}</span>
+                      </span>
+                    </SelectItem>
+                  );
+                })}
+              </SelectContent>
+            </Select>
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              className="size-7"
+              onClick={onRandomTheme}
+              aria-label="随机配色"
+              title="随机配色"
+            >
+              <Dices />
+            </Button>
+            <label
+              className="flex size-7 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-accent/40"
+              title="定制主色"
+            >
+              <input
+                type="color"
+                value={customTheme?.base ?? "#fbbf24"}
+                onChange={(e) => onCustomBaseChange(e.target.value)}
+                className={SWATCH_INPUT}
+                aria-label="定制主色"
               />
-              音乐文件夹 · {folders.length} 个
-            </button>
+            </label>
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              className="size-7"
+              onClick={() => setAdvancedOpen(true)}
+              aria-label="高级配色"
+              title="高级配色"
+            >
+              <SlidersHorizontal />
+            </Button>
+          </Row>
+
+          <Row label="质感">
+            <Select value={texture} onValueChange={(v) => onTextureChange(v as TextureLevel)}>
+              <SelectTrigger size="sm" className="h-7 w-[128px] text-xs" aria-label="质感强度">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">
+                {TEXTURE_LEVELS.map((opt) => (
+                  <SelectItem key={opt.id} value={opt.id} className="text-xs">
+                    {opt.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Row>
+
+          <Row label="界面缩放">
+            <Button size="icon-xs" variant="outline" className="size-7" onClick={zoomOut} aria-label="缩小">
+              −
+            </Button>
+            <span className="w-10 text-center text-xs tabular-nums">{Math.round(zoom * 100)}%</span>
+            <Button size="icon-xs" variant="outline" className="size-7" onClick={zoomIn} aria-label="放大">
+              +
+            </Button>
+            <Button size="xs" variant="ghost" onClick={zoomReset}>
+              重置
+            </Button>
+          </Row>
+
+          <Row label="音量">
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              className="size-7"
+              onClick={onToggleMute}
+              aria-label={volume <= 0 ? "取消静音" : "静音"}
+            >
+              {volume <= 0 ? <IconVolumeX /> : <IconVolume />}
+            </Button>
+            <Slider
+              className="w-32"
+              value={[volume]}
+              max={100}
+              onValueChange={(v) => onVolumeChange(v[0])}
+              aria-label="音量"
+            />
+            <span className="w-9 text-right text-xs tabular-nums">{volume}%</span>
+          </Row>
+
+          <div className="py-1.5">
+            <div className="flex min-h-10 items-center justify-between gap-3">
+              <span className="text-xs font-semibold">音乐文件夹</span>
+              <button
+                type="button"
+                onClick={() => setFoldersOpen((v) => !v)}
+                className="flex h-7 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground"
+                aria-expanded={foldersOpen}
+              >
+                {folders.length} 个
+                <ChevronRight className={cn("size-3.5 transition-transform", foldersOpen && "rotate-90")} />
+              </button>
+            </div>
             {foldersOpen && (
-              <div className="space-y-1">
+              <div className="mt-1 space-y-1">
                 {folders.length === 0 && (
                   <p className="text-xs text-muted-foreground">尚未添加音乐文件夹</p>
                 )}
@@ -219,9 +293,7 @@ export function SettingsDialog({
                     <Folder className="size-3.5 shrink-0 text-muted-foreground" />
                     <Tooltip>
                       <TooltipTrigger asChild>
-                        <span className="min-w-0 flex-1 truncate text-left text-xs">
-                          {folderName(f)}
-                        </span>
+                        <span className="min-w-0 flex-1 truncate text-left text-xs">{folderName(f)}</span>
                       </TooltipTrigger>
                       <TooltipContent side="top" className="max-w-md break-all">
                         {f}
@@ -241,31 +313,24 @@ export function SettingsDialog({
                     </Button>
                   </div>
                 ))}
+                <div className="mt-2 flex items-center gap-2">
+                  <Button size="sm" variant="secondary" className="text-xs" onClick={onPickFolder}>
+                    <FolderPlus /> 添加文件夹
+                  </Button>
+                  <Button size="sm" variant="outline" className="text-xs" onClick={onRescan} disabled={scanning}>
+                    <RotateCw className={scanning ? "animate-spin" : ""} />
+                    {scanning
+                      ? progress && progress.total > 0
+                        ? `扫描中 ${progress.scanned}/${progress.total}`
+                        : "扫描中…"
+                      : "重新扫描全部"}
+                  </Button>
+                </div>
               </div>
             )}
-            <div className="mt-3 flex items-center gap-2">
-              <Button size="sm" variant="secondary" className="text-xs" onClick={onPickFolder}>
-                <FolderPlus /> 添加文件夹
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                className="text-xs"
-                onClick={onRescan}
-                disabled={scanning}
-              >
-                <RotateCw className={scanning ? "animate-spin" : ""} />
-                {scanning
-                  ? progress && progress.total > 0
-                    ? `扫描中 ${progress.scanned}/${progress.total}`
-                    : "扫描中…"
-                  : "重新扫描全部"}
-              </Button>
-            </div>
-          </section>
+          </div>
 
-          <section className="space-y-1 border-t pt-4">
-            <h3 className="text-xs font-semibold">关于</h3>
+          <div className="space-y-0.5 pt-3">
             <p className="text-[11px] text-muted-foreground">
               Localplayer v{info?.version ?? "…"} · 本地音乐播放器，全程离线
             </p>
@@ -275,9 +340,78 @@ export function SettingsDialog({
             >
               数据目录：{info?.data_dir ?? "…"}
             </button>
-          </section>
+          </div>
         </div>
       </DialogContent>
+
+      <Dialog open={advancedOpen} onOpenChange={setAdvancedOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>自定义配色 · 高级</DialogTitle>
+            <DialogDescription>
+              逐项微调深浅两套色板，未修改项跟随主色 {customTheme?.base ?? "—"} 推导
+            </DialogDescription>
+          </DialogHeader>
+          {customTheme ? (
+            <Tabs defaultValue={resolvedTheme === "light" ? "light" : "dark"}>
+              <TabsList className="w-full">
+                <TabsTrigger value="dark" className="text-xs">
+                  深色
+                </TabsTrigger>
+                <TabsTrigger value="light" className="text-xs">
+                  浅色
+                </TabsTrigger>
+              </TabsList>
+              {(["dark", "light"] as const).map((mode) => (
+                <TabsContent key={mode} value={mode} className="mt-2">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {TOKEN_KEYS.map(([key, label]) => {
+                      const overridden = customTheme.overrides[mode].includes(key);
+                      return (
+                        <div
+                          key={key}
+                          className="flex items-center justify-between gap-2 rounded-md border px-2 py-1"
+                        >
+                          <span className="truncate text-[11px] text-muted-foreground">{label}</span>
+                          <span className="flex shrink-0 items-center gap-1">
+                            {overridden && (
+                              <button
+                                type="button"
+                                onClick={() => onTokenReset(mode, key)}
+                                className="text-muted-foreground transition-colors hover:text-foreground"
+                                aria-label={`恢复${label}推导值`}
+                                title="恢复主色推导值"
+                              >
+                                <RotateCcw className="size-3" />
+                              </button>
+                            )}
+                            <input
+                              type="color"
+                              value={customTheme[mode][key]}
+                              onChange={(e) => onTokenOverride(mode, key, e.target.value)}
+                              className={SWATCH_INPUT}
+                              aria-label={label}
+                            />
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div className="mt-2 flex justify-end">
+                    <Button size="xs" variant="outline" onClick={() => onModeReset(mode)}>
+                      恢复主色推导
+                    </Button>
+                  </div>
+                </TabsContent>
+              ))}
+            </Tabs>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              先生成一套自定义配色（随机或选择主色）后再编辑。
+            </p>
+          )}
+        </DialogContent>
+      </Dialog>
     </Dialog>
   );
 }
