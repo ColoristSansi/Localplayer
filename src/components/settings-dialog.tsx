@@ -72,6 +72,85 @@ const themeOptions = [
 const SWATCH_INPUT =
   "size-4 cursor-pointer appearance-none rounded-sm border-0 bg-transparent p-0 [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:rounded-sm [&::-webkit-color-swatch]:border-0";
 
+/** 色板分组（编号仍按 TOKEN_KEYS 顺序） */
+const TOKEN_GROUPS: { title: string; keys: TokenKey[] }[] = [
+  { title: "表面", keys: ["bg", "card", "popover", "sidebar", "muted", "accent"] },
+  { title: "文字", keys: ["fg", "mutedFg"] },
+  { title: "组件", keys: ["border", "ring", "brand", "brandFg"] },
+];
+
+const tokenLabel = (key: TokenKey) => TOKEN_KEYS.find(([k]) => k === key)?.[1] ?? key;
+const tokenIndex = (key: TokenKey) => TOKEN_KEYS.findIndex(([k]) => k === key) + 1;
+
+/** 用当前页签的色板渲染的迷你界面示意，悬停区域与色板项互高亮 */
+function ThemeLayoutPreview({
+  tokens,
+  hoverKey,
+  onHover,
+}: {
+  tokens: CustomTheme["dark"];
+  hoverKey: TokenKey | null;
+  onHover: (k: TokenKey | null) => void;
+}) {
+  const r = (key: TokenKey, style: React.CSSProperties) => ({
+    "data-token": key,
+    title: tokenLabel(key),
+    onMouseEnter: () => onHover(key),
+    onMouseLeave: () => onHover(null),
+    style: {
+      ...style,
+      ...(hoverKey === key ? { outline: `1px solid ${tokens.ring}`, outlineOffset: -1 } : {}),
+    } as React.CSSProperties,
+  });
+  return (
+    <div
+      {...r("bg", { background: tokens.bg, borderColor: tokens.border, color: tokens.fg })}
+      className="select-none overflow-hidden rounded-lg border text-[9px] leading-tight"
+    >
+      <div {...r("border", { borderColor: tokens.border })} className="flex items-center gap-2 border-b px-2 py-1">
+        <span {...r("fg", {})}>全部音乐</span>
+        <span {...r("mutedFg", { color: tokens.mutedFg })}>专辑</span>
+        <span {...r("brand", { color: tokens.brand })} className="ml-auto">●</span>
+      </div>
+      <div className="flex">
+        <div {...r("sidebar", { background: tokens.sidebar, borderColor: tokens.border })} className="w-[86px] border-r p-1.5">
+          <div
+            {...r("card", { background: tokens.card, borderColor: tokens.border })}
+            className="mb-1 grid h-11 place-items-center rounded border"
+          >
+            ▶
+          </div>
+          <div {...r("fg", {})} className="truncate text-center">
+            夜航
+          </div>
+          <div {...r("mutedFg", { color: tokens.mutedFg })} className="truncate text-center">
+            Agroce
+          </div>
+        </div>
+        <div className="flex-1 space-y-1 p-1.5">
+          <div {...r("accent", { background: tokens.accent })} className="truncate rounded px-1.5 py-0.5">
+            当前行
+          </div>
+          <div {...r("muted", { background: tokens.muted })} className="truncate rounded px-1.5 py-0.5">
+            次级底
+          </div>
+          <div
+            {...r("popover", { background: tokens.popover, borderColor: tokens.border })}
+            className="rounded border p-1.5"
+          >
+            <span {...r("brandFg", { background: tokens.brand, color: tokens.brandFg })} className="rounded-sm px-1">
+              强调
+            </span>
+            <span {...r("ring", { borderColor: tokens.ring })} className="ml-1 rounded-sm border px-1">
+              焦点
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 const folderName = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
 
 function Row({
@@ -131,6 +210,7 @@ export function SettingsDialog({
   const { theme, setTheme, resolvedTheme } = useTheme();
   const [foldersOpen, setFoldersOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [hoverKey, setHoverKey] = useState<TokenKey | null>(null);
 
   return (
     <Dialog
@@ -316,8 +396,14 @@ export function SettingsDialog({
         </div>
       </DialogContent>
 
-      <Dialog open={advancedOpen} onOpenChange={setAdvancedOpen}>
-        <DialogContent className="max-w-md">
+      <Dialog
+        open={advancedOpen}
+        onOpenChange={(o) => {
+          setAdvancedOpen(o);
+          if (!o) setHoverKey(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-[640px]">
           <DialogHeader>
             <DialogTitle>高级配色</DialogTitle>
             <DialogDescription>
@@ -339,43 +425,72 @@ export function SettingsDialog({
                 </TabsList>
                 {(["dark", "light"] as const).map((mode) => (
                   <TabsContent key={mode} value={mode} className="mt-2">
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {TOKEN_KEYS.map(([key, label]) => {
-                        const overridden = customTheme.overrides[mode].includes(key);
-                        return (
-                          <div
-                            key={key}
-                            className="flex items-center justify-between gap-2 rounded-md border px-2 py-0.5"
-                          >
-                            <span className="truncate text-[11px] text-muted-foreground">{label}</span>
-                            <span className="flex shrink-0 items-center gap-1">
-                              {overridden && (
-                                <button
-                                  type="button"
-                                  onClick={() => onTokenReset(mode, key)}
-                                  className="text-muted-foreground transition-colors hover:text-foreground"
-                                  aria-label={`恢复${label}推导值`}
-                                  title="恢复主色推导值"
-                                >
-                                  <RotateCcw className="size-3" />
-                                </button>
-                              )}
-                              <input
-                                type="color"
-                                value={customTheme[mode][key]}
-                                onChange={(e) => onTokenOverride(mode, key, e.target.value)}
-                                className={SWATCH_INPUT}
-                                aria-label={label}
-                              />
-                            </span>
+                    <div className="flex gap-4">
+                      <div className="w-[236px] shrink-0">
+                        <ThemeLayoutPreview
+                          tokens={customTheme[mode]}
+                          hoverKey={hoverKey}
+                          onHover={setHoverKey}
+                        />
+                        <p className="mt-1.5 text-[10px] leading-relaxed text-muted-foreground">
+                          示意区域与右侧色板悬停互高亮
+                        </p>
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        {TOKEN_GROUPS.map((g) => (
+                          <div key={g.title}>
+                            <div className="mb-0.5 text-[10px] font-semibold text-muted-foreground">
+                              {g.title}
+                            </div>
+                            <div className="space-y-0.5">
+                              {g.keys.map((key) => {
+                                const overridden = customTheme.overrides[mode].includes(key);
+                                return (
+                                  <div
+                                    key={key}
+                                    onMouseEnter={() => setHoverKey(key)}
+                                    onMouseLeave={() => setHoverKey(null)}
+                                    className={cn(
+                                      "flex items-center gap-1.5 rounded-md border px-2 py-0.5 transition-colors",
+                                      hoverKey === key && "border-ring bg-accent/30",
+                                    )}
+                                  >
+                                    <span className="w-3.5 shrink-0 text-[10px] tabular-nums text-muted-foreground">
+                                      {tokenIndex(key)}
+                                    </span>
+                                    <span className="min-w-0 flex-1 truncate text-[11px]">
+                                      {tokenLabel(key)}
+                                    </span>
+                                    {overridden && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onTokenReset(mode, key)}
+                                        className="text-muted-foreground transition-colors hover:text-foreground"
+                                        aria-label={`恢复${tokenLabel(key)}推导值`}
+                                        title="恢复主色推导值"
+                                      >
+                                        <RotateCcw className="size-3" />
+                                      </button>
+                                    )}
+                                    <input
+                                      type="color"
+                                      value={customTheme[mode][key]}
+                                      onChange={(e) => onTokenOverride(mode, key, e.target.value)}
+                                      className={SWATCH_INPUT}
+                                      aria-label={tokenLabel(key)}
+                                    />
+                                  </div>
+                                );
+                              })}
+                            </div>
                           </div>
-                        );
-                      })}
-                    </div>
-                    <div className="mt-2 flex justify-end">
-                      <Button size="xs" variant="outline" onClick={() => onModeReset(mode)}>
-                        恢复主色推导
-                      </Button>
+                        ))}
+                        <div className="flex justify-end pt-0.5">
+                          <Button size="xs" variant="outline" onClick={() => onModeReset(mode)}>
+                            恢复主色推导
+                          </Button>
+                        </div>
+                      </div>
                     </div>
                   </TabsContent>
                 ))}
