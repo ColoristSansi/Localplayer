@@ -158,7 +158,7 @@ export function PlayerQueuePanel({ player }: PlayerQueuePanelProps) {
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <span className="w-9 shrink-0 text-right text-[10px] tabular-nums text-muted-foreground">
+            <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">
               {formatTime(position)}
             </span>
             <Slider
@@ -173,7 +173,7 @@ export function PlayerQueuePanel({ player }: PlayerQueuePanelProps) {
               }}
               aria-label="播放进度"
             />
-            <span className="w-9 shrink-0 text-right text-[10px] tabular-nums text-muted-foreground">
+            <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">
               {formatTime(duration)}
             </span>
           </div>
