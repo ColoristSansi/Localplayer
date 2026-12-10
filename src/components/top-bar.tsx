@@ -74,7 +74,7 @@ export function TopBar({
             key={kind}
             onClick={() => onNavigate(kind)}
             className={cn(
-              "flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors",
+              "flex h-6 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors",
               active === kind
                 ? "bg-accent text-accent-foreground"
                 : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",

@@ -62,7 +62,7 @@ export function TrackList({
   }
 
   const cols = cn(
-    "grid items-center gap-2 px-2 h-8 rounded text-xs",
+    "grid items-center gap-2 px-2 h-7 rounded text-xs",
     showAlbum && showGenre
       ? "grid-cols-[28px_minmax(0,2.2fr)_minmax(0,1.2fr)_minmax(0,1.2fr)_minmax(0,0.9fr)_44px]"
       : showAlbum

@@ -158,6 +158,9 @@ export function PlayerQueuePanel({ player }: PlayerQueuePanelProps) {
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <span className="w-9 shrink-0 text-right text-[10px] tabular-nums text-muted-foreground">
+              {formatTime(position)}
+            </span>
             <Slider
               className={cn("flex-1", SLIM_SLIDER)}
               value={[Math.min(position, Math.max(duration, 1))]}
@@ -170,8 +173,8 @@ export function PlayerQueuePanel({ player }: PlayerQueuePanelProps) {
               }}
               aria-label="播放进度"
             />
-            <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">
-              {formatTime(position)}/{formatTime(duration)}
+            <span className="w-9 shrink-0 text-right text-[10px] tabular-nums text-muted-foreground">
+              {formatTime(duration)}
             </span>
           </div>
           <div className="mx-auto flex w-full max-w-[200px] items-center justify-between">
@@ -189,7 +192,7 @@ export function PlayerQueuePanel({ player }: PlayerQueuePanelProps) {
             </Button>
             <Button
               size="icon"
-              className="size-9 rounded-full"
+              className="size-8 rounded-full"
               onClick={player.toggle}
               disabled={!hasQueue}
               aria-label={playing ? "暂停" : "播放"}
@@ -250,11 +253,11 @@ export function PlayerQueuePanel({ player }: PlayerQueuePanelProps) {
               ref={i === currentIndex ? currentItemRef : undefined}
               onDoubleClick={() => player.queueJump(i)}
               className={cn(
-                "group flex cursor-default items-center gap-2 rounded px-1.5 py-1 transition-colors",
+                "group flex cursor-default items-center gap-2 rounded px-1.5 py-0.5 transition-colors",
                 i === currentIndex ? "bg-accent/70" : "hover:bg-accent/35",
               )}
             >
-              <Cover cover={t.cover} name={t.title} className="size-8 rounded" />
+              <Cover cover={t.cover} name={t.title} className="size-7 rounded" />
               <div className="min-w-0 flex-1">
                 <div
                   className={cn(
@@ -272,7 +275,7 @@ export function PlayerQueuePanel({ player }: PlayerQueuePanelProps) {
               <Button
                 variant="ghost"
                 size="icon-xs"
-                className="size-6 opacity-0 group-hover:opacity-100"
+                className="size-5 opacity-0 group-hover:opacity-100"
                 onClick={(e) => {
                   e.stopPropagation();
                   player.queueRemove(i);

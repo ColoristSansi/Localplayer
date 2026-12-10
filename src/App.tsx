@@ -59,7 +59,7 @@ export default function App() {
   const library = useLibrary();
   const player = usePlayer();
   const zoom = useZoom();
-  const { colorTheme, setColorTheme, custom, randomize, setBase, overrideToken, resetToken, resetMode } =
+  const { colorTheme, setColorTheme, custom, randomize, overrideToken, resetToken, resetMode } =
     useColorTheme();
   const { texture, setTexture } = useTexture();
   const [info, setInfo] = useState<AppInfo | null>(null);
@@ -317,7 +317,7 @@ export default function App() {
                 <Button
                   variant="secondary"
                   size="icon"
-                  className="fab-glass size-8 rounded-full shadow-lg"
+                  className="fab-glass size-7 rounded-full shadow-lg"
                   onClick={() => setFabOpen((v) => !v)}
                   aria-label="更多操作"
                   aria-expanded={fabOpen}
@@ -336,7 +336,6 @@ export default function App() {
         onColorThemeChange={setColorTheme}
         customTheme={custom}
         onRandomTheme={randomize}
-        onCustomBaseChange={setBase}
         onTokenOverride={overrideToken}
         onTokenReset={resetToken}
         onModeReset={resetMode}

@@ -18,7 +18,6 @@ import { TOKEN_KEYS, type CustomTheme, type TokenKey } from "@/lib/color";
 import { cn } from "@/lib/utils";
 import {
   ChevronRight,
-  Dices,
   Folder,
   FolderPlus,
   RotateCcw,
@@ -36,7 +35,6 @@ interface SettingsDialogProps {
   onColorThemeChange: (id: ColorThemeId) => void;
   customTheme: CustomTheme | null;
   onRandomTheme: () => void;
-  onCustomBaseChange: (hex: string) => void;
   onTokenOverride: (mode: "dark" | "light", key: TokenKey, hex: string) => void;
   onTokenReset: (mode: "dark" | "light", key: TokenKey) => void;
   onModeReset: (mode: "dark" | "light") => void;
@@ -81,7 +79,7 @@ function Row({
   className?: string;
 }) {
   return (
-    <div className={cn("flex min-h-10 items-center justify-between gap-3 py-1.5", className)}>
+    <div className={cn("flex min-h-8 items-center justify-between gap-3 py-1", className)}>
       <span className="shrink-0 text-xs font-semibold">{label}</span>
       <div className="flex min-w-0 items-center gap-1.5">{children}</div>
     </div>
@@ -95,7 +93,6 @@ export function SettingsDialog({
   onColorThemeChange,
   customTheme,
   onRandomTheme,
-  onCustomBaseChange,
   onTokenOverride,
   onTokenReset,
   onModeReset,
@@ -141,10 +138,10 @@ export function SettingsDialog({
           <DialogDescription>外观、质感、缩放与曲库维护</DialogDescription>
         </DialogHeader>
 
-        <div className="divide-y">
+        <div>
           <Row label="主题">
             <Select value={theme} onValueChange={setTheme}>
-              <SelectTrigger size="sm" className="h-7 w-[128px] text-xs" aria-label="主题模式">
+              <SelectTrigger size="sm" className="data-[size=sm]:h-6 w-[128px] text-xs" aria-label="主题模式">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent align="end">
@@ -164,7 +161,7 @@ export function SettingsDialog({
                 v === "custom" && !customTheme ? onRandomTheme() : onColorThemeChange(v as ColorThemeId)
               }
             >
-              <SelectTrigger size="sm" className="h-7 w-[136px] text-xs" aria-label="配色方案">
+              <SelectTrigger size="sm" className="data-[size=sm]:h-6 w-[136px] text-xs" aria-label="配色方案">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent align="end">
@@ -188,29 +185,7 @@ export function SettingsDialog({
             <Button
               size="icon-xs"
               variant="ghost"
-              className="size-7"
-              onClick={onRandomTheme}
-              aria-label="随机配色"
-              title="随机配色"
-            >
-              <Dices />
-            </Button>
-            <label
-              className="flex size-7 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-accent/40"
-              title="定制主色"
-            >
-              <input
-                type="color"
-                value={customTheme?.base ?? "#fbbf24"}
-                onChange={(e) => onCustomBaseChange(e.target.value)}
-                className={SWATCH_INPUT}
-                aria-label="定制主色"
-              />
-            </label>
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              className="size-7"
+              className="size-6"
               onClick={() => setAdvancedOpen(true)}
               aria-label="高级配色"
               title="高级配色"
@@ -221,7 +196,7 @@ export function SettingsDialog({
 
           <Row label="质感">
             <Select value={texture} onValueChange={(v) => onTextureChange(v as TextureLevel)}>
-              <SelectTrigger size="sm" className="h-7 w-[128px] text-xs" aria-label="质感强度">
+              <SelectTrigger size="sm" className="data-[size=sm]:h-6 w-[128px] text-xs" aria-label="质感强度">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent align="end">
@@ -235,11 +210,11 @@ export function SettingsDialog({
           </Row>
 
           <Row label="界面缩放">
-            <Button size="icon-xs" variant="outline" className="size-7" onClick={zoomOut} aria-label="缩小">
+            <Button size="icon-xs" variant="outline" className="size-6" onClick={zoomOut} aria-label="缩小">
               −
             </Button>
             <span className="w-10 text-center text-xs tabular-nums">{Math.round(zoom * 100)}%</span>
-            <Button size="icon-xs" variant="outline" className="size-7" onClick={zoomIn} aria-label="放大">
+            <Button size="icon-xs" variant="outline" className="size-6" onClick={zoomIn} aria-label="放大">
               +
             </Button>
             <Button size="xs" variant="ghost" onClick={zoomReset}>
@@ -268,12 +243,12 @@ export function SettingsDialog({
           </Row>
 
           <div className="py-1.5">
-            <div className="flex min-h-10 items-center justify-between gap-3">
+            <div className="flex min-h-8 items-center justify-between gap-3">
               <span className="text-xs font-semibold">音乐文件夹</span>
               <button
                 type="button"
                 onClick={() => setFoldersOpen((v) => !v)}
-                className="flex h-7 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground"
+                className="flex h-6 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground"
                 aria-expanded={foldersOpen}
               >
                 {folders.length} 个
@@ -288,7 +263,7 @@ export function SettingsDialog({
                 {folders.map((f) => (
                   <div
                     key={f}
-                    className="group flex items-center gap-2 rounded-md bg-muted/60 px-3 py-1.5"
+                    className="group flex items-center gap-2 rounded-md bg-muted/60 px-3 py-1"
                   >
                     <Folder className="size-3.5 shrink-0 text-muted-foreground" />
                     <Tooltip>
@@ -370,7 +345,7 @@ export function SettingsDialog({
                       return (
                         <div
                           key={key}
-                          className="flex items-center justify-between gap-2 rounded-md border px-2 py-1"
+                          className="flex items-center justify-between gap-2 rounded-md border px-2 py-0.5"
                         >
                           <span className="truncate text-[11px] text-muted-foreground">{label}</span>
                           <span className="flex shrink-0 items-center gap-1">
