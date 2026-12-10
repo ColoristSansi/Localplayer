@@ -19,6 +19,7 @@ import {
   TracksView,
   type ViewActions,
 } from "@/components/views";
+import { useColorTheme } from "@/hooks/use-color-theme";
 import { useLibrary } from "@/hooks/use-library";
 import { usePlayer } from "@/hooks/use-player";
 import { useZoom } from "@/hooks/use-zoom";
@@ -56,6 +57,7 @@ export default function App() {
   const library = useLibrary();
   const player = usePlayer();
   const zoom = useZoom();
+  const { colorTheme, setColorTheme } = useColorTheme();
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [booted, setBooted] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);
@@ -287,6 +289,8 @@ export default function App() {
       <SettingsDialog
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
+        colorTheme={colorTheme}
+        onColorThemeChange={setColorTheme}
         info={info}
         folders={folders}
         scanning={scanning}

@@ -6,13 +6,17 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { COLOR_THEMES, type ColorThemeId } from "@/hooks/use-color-theme";
 import type { AppInfo, ScanProgress } from "@/lib/api";
+import { cn } from "@/lib/utils";
 import { FolderPlus, RotateCw, X } from "lucide-react";
 import { useTheme } from "next-themes";
 
 interface SettingsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  colorTheme: ColorThemeId;
+  onColorThemeChange: (id: ColorThemeId) => void;
   info: AppInfo | null;
   folders: string[];
   scanning: boolean;
@@ -36,6 +40,8 @@ const themeOptions = [
 export function SettingsDialog({
   open,
   onOpenChange,
+  colorTheme,
+  onColorThemeChange,
   info,
   folders,
   scanning,
@@ -72,6 +78,33 @@ export function SettingsDialog({
                 >
                   {opt.label}
                 </Button>
+              ))}
+            </div>
+          </section>
+
+          <section>
+            <h3 className="mb-2 text-sm font-semibold">配色方案</h3>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {COLOR_THEMES.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  aria-pressed={colorTheme === t.id}
+                  onClick={() => onColorThemeChange(t.id)}
+                  className={cn(
+                    "flex items-center gap-2 rounded-md border px-2.5 py-2 text-left transition-colors",
+                    colorTheme === t.id
+                      ? "border-ring bg-accent/60"
+                      : "border-border hover:bg-accent/40",
+                  )}
+                >
+                  <span className="flex shrink-0 gap-0.5">
+                    <i className="size-2.5 rounded-full border border-black/20" style={{ background: t.swatch.bg }} />
+                    <i className="size-2.5 rounded-full border border-black/20" style={{ background: t.swatch.card }} />
+                    <i className="size-2.5 rounded-full border border-black/20" style={{ background: t.swatch.brand }} />
+                  </span>
+                  <span className="truncate text-xs">{t.name}</span>
+                </button>
               ))}
             </div>
           </section>

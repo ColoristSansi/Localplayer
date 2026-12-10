@@ -135,18 +135,18 @@ export function TrackList({
                     {isCurrent ? (
                       playing ? (
                         <span className="flex items-end gap-[2px] pr-0.5" aria-label="正在播放">
-                          <i className="h-1.5 w-[2.5px] animate-pulse rounded-full bg-amber-400" />
-                          <i className="h-2.5 w-[2.5px] animate-pulse rounded-full bg-amber-400 [animation-delay:150ms]" />
-                          <i className="h-2 w-[2.5px] animate-pulse rounded-full bg-amber-400 [animation-delay:300ms]" />
+                          <i className="h-1.5 w-[2.5px] animate-pulse rounded-full bg-brand" />
+                          <i className="h-2.5 w-[2.5px] animate-pulse rounded-full bg-brand [animation-delay:150ms]" />
+                          <i className="h-2 w-[2.5px] animate-pulse rounded-full bg-brand [animation-delay:300ms]" />
                         </span>
                       ) : (
-                        <Play className="size-2.5 fill-current text-amber-400" />
+                        <Play className="size-2.5 fill-current text-brand" />
                       )
                     ) : (
                       <span className="text-[11px] tabular-nums text-muted-foreground">{i + 1}</span>
                     )}
                   </div>
-                  <div className={cn("truncate", isCurrent && "font-medium text-amber-400/90")}>
+                  <div className={cn("truncate", isCurrent && "font-medium text-brand/90")}>
                     {t.title}
                   </div>
                   {showArtist && (

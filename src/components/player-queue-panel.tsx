@@ -193,7 +193,7 @@ export function PlayerQueuePanel({ player }: PlayerQueuePanelProps) {
             <Button
               variant="ghost"
               size="icon-xs"
-              className={cn(snap?.shuffle && "text-amber-400")}
+              className={cn(snap?.shuffle && "text-brand")}
               onClick={() => player.setShuffle(!snap?.shuffle)}
               aria-label="随机播放"
             >
@@ -221,7 +221,7 @@ export function PlayerQueuePanel({ player }: PlayerQueuePanelProps) {
             <Button
               variant="ghost"
               size="icon-xs"
-              className={cn(repeat !== "off" && "text-amber-400")}
+              className={cn(repeat !== "off" && "text-brand")}
               onClick={() =>
                 player.setRepeat(repeat === "off" ? "all" : repeat === "all" ? "one" : "off")
               }
@@ -290,7 +290,7 @@ export function PlayerQueuePanel({ player }: PlayerQueuePanelProps) {
                 <div
                   className={cn(
                     "truncate text-xs",
-                    i === currentIndex && (playing ? "text-amber-400" : "text-amber-400/70"),
+                    i === currentIndex && (playing ? "text-brand" : "text-brand/70"),
                   )}
                 >
                   {t.title}
