@@ -59,9 +59,8 @@ export default function App() {
   const library = useLibrary();
   const player = usePlayer();
   const zoom = useZoom();
-  const { colorTheme, setColorTheme, custom, randomize, overrideToken, resetToken, resetMode } =
-    useColorTheme();
-  const { texture, setTexture } = useTexture();
+  const { setColorTheme, custom, randomize, overrideToken, resetToken, resetMode } = useColorTheme();
+  const { texture, setLevel: setTextureLevel } = useTexture();
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [booted, setBooted] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);
@@ -332,15 +331,14 @@ export default function App() {
       <SettingsDialog
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
-        colorTheme={colorTheme}
-        onColorThemeChange={setColorTheme}
         customTheme={custom}
         onRandomTheme={randomize}
+        onResetToDefault={() => setColorTheme("classic")}
         onTokenOverride={overrideToken}
         onTokenReset={resetToken}
         onModeReset={resetMode}
         texture={texture}
-        onTextureChange={setTexture}
+        onTextureLevelChange={setTextureLevel}
         info={info}
         folders={folders}
         folderCounts={folderCounts}

@@ -621,24 +621,11 @@
 }
 
 /* —— 质感与纹理 ——
-   --grain-opacity 全局颗粒浓度；--glow-opacity 封面光晕亮度；--glass-blur 浮层磨砂强度。 */
+   三个分项各自独立：--grain-opacity 颗粒浓度、--glow-opacity 光晕亮度、--glass-blur 磨砂强度（由 useTexture 内联写入）。 */
 :root {
   --grain-opacity: 0.02;
   --glow-opacity: 0.22;
   --glass-blur: 16px;
-}
-[data-texture="light"] {
-  --grain-opacity: 0.038;
-  --glow-opacity: 0.32;
-}
-[data-texture="strong"] {
-  --grain-opacity: 0.058;
-  --glow-opacity: 0.42;
-}
-[data-texture="off"] {
-  --grain-opacity: 0;
-  --glow-opacity: 0;
-  --glass-blur: 0px;
 }
 
 /* 固定灰胶片颗粒（内联 SVG，无图片资源），覆盖背景与浮层 */
@@ -652,23 +639,23 @@
   background-size: 160px 160px;
 }
 
-/* 悬浮组磨砂底（颗粒关闭时恢复实底） */
+/* 悬浮组磨砂底（玻璃关闭时恢复实底） */
 .fab-glass {
   background-color: color-mix(in srgb, var(--secondary) 85%, transparent);
   backdrop-filter: blur(var(--glass-blur));
 }
-[data-texture="off"] .fab-glass {
+[data-glass="off"] .fab-glass {
   background-color: var(--secondary);
   backdrop-filter: none;
 }
-[data-texture="off"] [data-slot="dropdown-menu-content"],
-[data-texture="off"] [data-slot="context-menu-content"],
-[data-texture="off"] [data-slot="popover-content"],
-[data-texture="off"] [data-slot="select-content"] {
+[data-glass="off"] [data-slot="dropdown-menu-content"],
+[data-glass="off"] [data-slot="context-menu-content"],
+[data-glass="off"] [data-slot="popover-content"],
+[data-glass="off"] [data-slot="select-content"] {
   background-color: var(--popover);
   backdrop-filter: none;
 }
-[data-texture="off"] [data-slot="dialog-content"] {
+[data-glass="off"] [data-slot="dialog-content"] {
   background-color: var(--background);
   backdrop-filter: none;
 }
