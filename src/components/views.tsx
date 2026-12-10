@@ -1,7 +1,15 @@
 import { Cover } from "@/components/cover";
+import { AddTracksDialog } from "@/components/playlist-dialogs";
 import { TrackList } from "@/components/track-list";
 import { Button } from "@/components/ui/button";
-import type { Track } from "@/lib/api";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import { Input } from "@/components/ui/input";
+import { api, type PlaylistEntry, type PlaylistSummary, type Track } from "@/lib/api";
 import {
   artistAlbums,
   searchAll,
@@ -9,12 +17,29 @@ import {
   type ArtistGroup,
   type GenreGroup,
 } from "@/lib/library";
-import { ArrowLeft, Disc3, FolderPlus, Loader2, Play, Shuffle, Tag, UserRound } from "lucide-react";
+import {
+  ArrowLeft,
+  Disc3,
+  FolderPlus,
+  ListPlus,
+  Loader2,
+  Play,
+  Plus,
+  Shuffle,
+  Tag,
+  UserRound,
+} from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 
 export interface ViewActions {
   play: (tracks: Track[], start: number) => void;
   playShuffled: (tracks: Track[]) => void;
   enqueue: (tracks: Track[]) => void;
+  playlists: PlaylistSummary[];
+  addToPlaylist: (playlistId: number | null, tracks: Track[]) => void;
+  refreshPlaylists: () => void;
+  openPlaylist: (id: number) => void;
   openAlbum: (key: string) => void;
   openArtist: (name: string) => void;
   openGenre: (name: string) => void;
@@ -87,6 +112,8 @@ export function TracksView({ tracks, currentId, playing, actions }: ListProps & 
         playing={playing}
         onPlay={actions.play}
         onEnqueue={actions.enqueue}
+        playlists={actions.playlists}
+        onAddToPlaylist={actions.addToPlaylist}
         showGenre
       />
     </div>
@@ -155,6 +182,8 @@ export function AlbumDetailView({
         playing={playing}
         onPlay={actions.play}
         onEnqueue={actions.enqueue}
+        playlists={actions.playlists}
+        onAddToPlaylist={actions.addToPlaylist}
         showArtist={false}
         showAlbum={false}
       />
@@ -239,6 +268,8 @@ export function ArtistDetailView({
         playing={playing}
         onPlay={actions.play}
         onEnqueue={actions.enqueue}
+        playlists={actions.playlists}
+        onAddToPlaylist={actions.addToPlaylist}
       />
     </div>
   );
@@ -303,6 +334,8 @@ export function GenreDetailView({
         playing={playing}
         onPlay={actions.play}
         onEnqueue={actions.enqueue}
+        playlists={actions.playlists}
+        onAddToPlaylist={actions.addToPlaylist}
         showAlbum
       />
     </div>
@@ -361,10 +394,275 @@ export function SearchView({
             playing={playing}
             onPlay={actions.play}
             onEnqueue={actions.enqueue}
+            playlists={actions.playlists}
+            onAddToPlaylist={actions.addToPlaylist}
             showGenre
           />
         </section>
       )}
+    </div>
+  );
+}
+
+export function PlaylistsView({ actions }: { actions: ViewActions }) {
+  const { playlists, refreshPlaylists } = actions;
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState("");
+  const [editing, setEditing] = useState<number | null>(null);
+  const [editName, setEditName] = useState("");
+  const cancelRef = useRef(false);
+
+  const commitCreate = () => {
+    const n = name.trim();
+    setCreating(false);
+    setName("");
+    if (!n) return;
+    api
+      .createPlaylist(n, [])
+      .then(refreshPlaylists)
+      .catch((e) => toast.error(`新建失败：${e}`));
+  };
+
+  const commitRename = (p: PlaylistSummary) => {
+    const n = editName.trim();
+    setEditing(null);
+    if (!n || n === p.name) return;
+    api
+      .renamePlaylist(p.id, n)
+      .then(refreshPlaylists)
+      .catch((e) => toast.error(`重命名失败：${e}`));
+  };
+
+  const removePlaylist = (p: PlaylistSummary) => {
+    if (!window.confirm(`删除播放列表「${p.name}」？`)) return;
+    api
+      .deletePlaylist(p.id)
+      .then(() => {
+        toast.success(`已删除「${p.name}」`);
+        refreshPlaylists();
+      })
+      .catch((e) => toast.error(`删除失败：${e}`));
+  };
+
+  return (
+    <div className="space-y-2 pt-1">
+      <div className="flex items-center justify-between">
+        <div className="text-[11px] text-muted-foreground">
+          {playlists.length > 0 ? `${playlists.length} 个播放列表` : ""}
+        </div>
+        <Button
+          size="xs"
+          variant="secondary"
+          onClick={() => {
+            setCreating(true);
+            setName("");
+          }}
+        >
+          <Plus /> 新建播放列表
+        </Button>
+      </div>
+
+      {creating && (
+        <div className="px-2">
+          <Input
+            autoFocus
+            value={name}
+            placeholder="播放列表名称，回车创建"
+            className="h-8 text-xs"
+            onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.currentTarget.blur();
+              if (e.key === "Escape") {
+                cancelRef.current = true;
+                e.currentTarget.blur();
+              }
+            }}
+            onBlur={() => {
+              if (cancelRef.current) {
+                cancelRef.current = false;
+                setCreating(false);
+                setName("");
+              } else {
+                commitCreate();
+              }
+            }}
+          />
+        </div>
+      )}
+
+      {playlists.length === 0 && !creating ? (
+        <div className="py-12 text-center text-xs text-muted-foreground">
+          还没有播放列表，点右上角「新建播放列表」创建一个
+        </div>
+      ) : (
+        <div className="space-y-0.5">
+          {playlists.map((p) => (
+            <ContextMenu key={p.id}>
+              <ContextMenuTrigger asChild>
+                <div
+                  className="flex cursor-default items-center gap-2.5 rounded-md px-2 py-1.5 transition-colors hover:bg-accent/35"
+                  onDoubleClick={() => actions.openPlaylist(p.id)}
+                >
+                  <Cover cover={p.cover} name={p.name} className="size-10 shrink-0 rounded" />
+                  <div className="min-w-0 flex-1">
+                    {editing === p.id ? (
+                      <Input
+                        autoFocus
+                        value={editName}
+                        className="h-7 text-xs"
+                        onChange={(e) => setEditName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") e.currentTarget.blur();
+                          if (e.key === "Escape") {
+                            cancelRef.current = true;
+                            e.currentTarget.blur();
+                          }
+                        }}
+                        onBlur={() => {
+                          if (cancelRef.current) {
+                            cancelRef.current = false;
+                            setEditing(null);
+                          } else {
+                            commitRename(p);
+                          }
+                        }}
+                      />
+                    ) : (
+                      <div
+                        className="truncate text-xs font-medium"
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          setEditing(p.id);
+                          setEditName(p.name);
+                        }}
+                      >
+                        {p.name}
+                      </div>
+                    )}
+                    <div className="text-[11px] text-muted-foreground">{p.count} 首</div>
+                  </div>
+                </div>
+              </ContextMenuTrigger>
+              <ContextMenuContent className="w-40">
+                <ContextMenuItem
+                  onClick={() => {
+                    setEditing(p.id);
+                    setEditName(p.name);
+                  }}
+                >
+                  重命名
+                </ContextMenuItem>
+                <ContextMenuItem onClick={() => removePlaylist(p)}>删除</ContextMenuItem>
+              </ContextMenuContent>
+            </ContextMenu>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function PlaylistDetailView({
+  playlist,
+  libraryTracks,
+  currentId,
+  playing,
+  actions,
+}: ListProps & { playlist: PlaylistSummary; libraryTracks: Track[] }) {
+  const [entries, setEntries] = useState<PlaylistEntry[] | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
+
+  const load = useCallback(() => {
+    api
+      .playlistTracks(playlist.id)
+      .then(setEntries)
+      .catch((e) => toast.error(`读取播放列表失败：${e}`));
+  }, [playlist.id]);
+
+  useEffect(load, [load]);
+
+  const list = entries ?? [];
+  const cover = list[0]?.cover ?? playlist.cover;
+
+  const removeTracks = (tracks: Track[]) => {
+    const ids = new Set(tracks.map((t) => t.id));
+    const entryIds = list.filter((e) => ids.has(e.id)).map((e) => e.entry_id);
+    if (!entryIds.length) return;
+    api
+      .playlistRemove(playlist.id, entryIds)
+      .then(() => {
+        load();
+        actions.refreshPlaylists();
+      })
+      .catch((e) => toast.error(`移除失败：${e}`));
+  };
+
+  const reorder = (from: number, to: number) => {
+    const next = [...list];
+    const [moved] = next.splice(from, 1);
+    if (!moved) return;
+    next.splice(to, 0, moved);
+    setEntries(next);
+    api.playlistReorder(playlist.id, next.map((e) => e.entry_id)).catch((e) => {
+      toast.error(`排序失败：${e}`);
+      load();
+    });
+  };
+
+  return (
+    <div className="space-y-4 pb-3">
+      <div className="pt-1">
+        <BackButton actions={actions} />
+      </div>
+      <div className="flex items-end gap-4">
+        <Cover
+          cover={cover}
+          name={playlist.name}
+          className="size-36 shrink-0 rounded-lg shadow-lg"
+        />
+        <div className="min-w-0">
+          <div className="text-[11px] tracking-wider text-muted-foreground">播放列表</div>
+          <h1 className="truncate text-2xl font-bold tracking-tight">{playlist.name}</h1>
+          <div className="mt-0.5 text-xs text-muted-foreground">{list.length} 首</div>
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            <PlayButtons tracks={list} actions={actions} />
+            <Button
+              size="xs"
+              variant="secondary"
+              disabled={!list.length}
+              onClick={() => actions.enqueue(list)}
+            >
+              <ListPlus /> 加入队列
+            </Button>
+            <Button size="xs" variant="secondary" onClick={() => setAddOpen(true)}>
+              <Plus /> 添加曲目
+            </Button>
+          </div>
+        </div>
+      </div>
+      <TrackList
+        tracks={list}
+        currentId={currentId}
+        playing={playing}
+        onPlay={actions.play}
+        onEnqueue={actions.enqueue}
+        playlists={actions.playlists}
+        onAddToPlaylist={actions.addToPlaylist}
+        onRemoveFromPlaylist={removeTracks}
+        onReorder={reorder}
+        emptyText="播放列表是空的，点「添加曲目」加入曲目"
+      />
+      <AddTracksDialog
+        open={addOpen}
+        onOpenChange={setAddOpen}
+        playlistId={playlist.id}
+        tracks={libraryTracks}
+        existingPaths={new Set(list.map((e) => e.path))}
+        onAdded={() => {
+          load();
+          actions.refreshPlaylists();
+        }}
+      />
     </div>
   );
 }

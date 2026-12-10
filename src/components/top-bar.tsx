@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import {
   Disc3,
   ListMusic,
+  ListPlus,
   Loader2,
   Minus,
   Search,
@@ -17,7 +18,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-export type NavKind = "tracks" | "albums" | "artists" | "genres";
+export type NavKind = "tracks" | "albums" | "artists" | "genres" | "playlists";
 
 interface TopBarProps {
   active: NavKind;
@@ -34,6 +35,7 @@ const items: { kind: NavKind; label: string; icon: typeof ListMusic }[] = [
   { kind: "albums", label: "专辑", icon: Disc3 },
   { kind: "artists", label: "艺术家", icon: UserRound },
   { kind: "genres", label: "流派", icon: Tags },
+  { kind: "playlists", label: "播放列表", icon: ListPlus },
 ];
 
 export function TopBar({

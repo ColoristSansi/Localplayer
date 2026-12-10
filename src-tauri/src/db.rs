@@ -27,21 +27,40 @@ pub struct Track {
 const TRACK_COLS: &str =
     "id, path, title, artist, album, album_artist, genre, track_no, disc_no, duration_ms, cover, added_at";
 
-fn row_to_track(row: &rusqlite::Row) -> rusqlite::Result<Track> {
+fn row_to_track_at(row: &rusqlite::Row, base: usize) -> rusqlite::Result<Track> {
     Ok(Track {
-        id: row.get(0)?,
-        path: row.get(1)?,
-        title: row.get(2)?,
-        artist: row.get(3)?,
-        album: row.get(4)?,
-        album_artist: row.get(5)?,
-        genre: row.get(6)?,
-        track_no: row.get(7)?,
-        disc_no: row.get(8)?,
-        duration_ms: row.get(9)?,
-        cover: row.get(10)?,
-        added_at: row.get(11)?,
+        id: row.get(base)?,
+        path: row.get(base + 1)?,
+        title: row.get(base + 2)?,
+        artist: row.get(base + 3)?,
+        album: row.get(base + 4)?,
+        album_artist: row.get(base + 5)?,
+        genre: row.get(base + 6)?,
+        track_no: row.get(base + 7)?,
+        disc_no: row.get(base + 8)?,
+        duration_ms: row.get(base + 9)?,
+        cover: row.get(base + 10)?,
+        added_at: row.get(base + 11)?,
     })
+}
+
+fn row_to_track(row: &rusqlite::Row) -> rusqlite::Result<Track> {
+    row_to_track_at(row, 0)
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PlaylistSummary {
+    pub id: i64,
+    pub name: String,
+    pub count: i64,
+    pub cover: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PlaylistEntry {
+    pub entry_id: i64,
+    #[serde(flatten)]
+    pub track: Track,
 }
 
 pub fn connect(db_path: &Path) -> Result<Connection> {
@@ -51,10 +70,7 @@ pub fn connect(db_path: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
-pub fn init(db_path: &Path) -> Result<()> {
-    let conn = connect(db_path)?;
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS tracks (
+const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS tracks (
             id INTEGER PRIMARY KEY,
             path TEXT NOT NULL UNIQUE,
             title TEXT NOT NULL,
@@ -78,8 +94,24 @@ pub fn init(db_path: &Path) -> Result<()> {
         CREATE TABLE IF NOT EXISTS kv (
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
-        );",
-    )?;
+        );
+        CREATE TABLE IF NOT EXISTS playlists (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS playlist_entries (
+            id INTEGER PRIMARY KEY,
+            playlist_id INTEGER NOT NULL,
+            path TEXT NOT NULL,
+            position INTEGER NOT NULL,
+            UNIQUE(playlist_id, path)
+        );
+        CREATE INDEX IF NOT EXISTS idx_playlist_entries ON playlist_entries(playlist_id, position);";
+
+pub fn init(db_path: &Path) -> Result<()> {
+    let conn = connect(db_path)?;
+    conn.execute_batch(SCHEMA)?;
     Ok(())
 }
 
@@ -203,4 +235,178 @@ pub fn kv_set(conn: &Connection, key: &str, value: &str) -> Result<()> {
         [key, value],
     )?;
     Ok(())
+}
+
+// ---------- 播放列表 ----------
+
+pub fn list_playlists(conn: &Connection) -> Result<Vec<PlaylistSummary>> {
+    let mut stmt = conn.prepare(
+        "SELECT p.id, p.name, COUNT(t.id),
+            (SELECT t2.cover FROM playlist_entries e2 JOIN tracks t2 ON t2.path = e2.path
+             WHERE e2.playlist_id = p.id ORDER BY e2.position, e2.id LIMIT 1)
+         FROM playlists p
+         LEFT JOIN playlist_entries e ON e.playlist_id = p.id
+         LEFT JOIN tracks t ON t.path = e.path
+         GROUP BY p.id
+         ORDER BY p.created_at DESC, p.id DESC",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(PlaylistSummary {
+            id: r.get(0)?,
+            name: r.get(1)?,
+            count: r.get(2)?,
+            cover: r.get(3)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+pub fn create_playlist(conn: &Connection, name: &str) -> Result<i64> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    conn.execute(
+        "INSERT INTO playlists (name, created_at) VALUES (?1, ?2)",
+        params![name, now],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn rename_playlist(conn: &Connection, id: i64, name: &str) -> Result<()> {
+    conn.execute("UPDATE playlists SET name = ?2 WHERE id = ?1", params![id, name])?;
+    Ok(())
+}
+
+pub fn delete_playlist(conn: &Connection, id: i64) -> Result<()> {
+    conn.execute("DELETE FROM playlist_entries WHERE playlist_id = ?1", [id])?;
+    conn.execute("DELETE FROM playlists WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+pub fn playlist_tracks(conn: &Connection, playlist_id: i64) -> Result<Vec<PlaylistEntry>> {
+    let sql = "SELECT e.id, t.id, t.path, t.title, t.artist, t.album, t.album_artist, t.genre,
+                      t.track_no, t.disc_no, t.duration_ms, t.cover, t.added_at
+               FROM playlist_entries e JOIN tracks t ON t.path = e.path
+               WHERE e.playlist_id = ?1 ORDER BY e.position, e.id";
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map([playlist_id], |r| {
+        Ok(PlaylistEntry {
+            entry_id: r.get(0)?,
+            track: row_to_track_at(r, 1)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+pub fn playlist_add(conn: &Connection, playlist_id: i64, paths: &[String]) -> Result<(i64, i64)> {
+    let mut next: i64 = conn.query_row(
+        "SELECT COALESCE(MAX(position), -1) + 1 FROM playlist_entries WHERE playlist_id = ?1",
+        [playlist_id],
+        |r| r.get(0),
+    )?;
+    let mut stmt = conn.prepare(
+        "INSERT OR IGNORE INTO playlist_entries (playlist_id, path, position) VALUES (?1, ?2, ?3)",
+    )?;
+    let (mut added, mut skipped) = (0, 0);
+    for path in paths {
+        if stmt.execute(params![playlist_id, path, next])? > 0 {
+            added += 1;
+            next += 1;
+        } else {
+            skipped += 1;
+        }
+    }
+    Ok((added, skipped))
+}
+
+pub fn playlist_remove_entries(
+    conn: &Connection,
+    playlist_id: i64,
+    entry_ids: &[i64],
+) -> Result<()> {
+    let mut stmt =
+        conn.prepare("DELETE FROM playlist_entries WHERE id = ?1 AND playlist_id = ?2")?;
+    for id in entry_ids {
+        stmt.execute(params![id, playlist_id])?;
+    }
+    Ok(())
+}
+
+pub fn playlist_reorder(conn: &Connection, playlist_id: i64, entry_ids: &[i64]) -> Result<()> {
+    let mut stmt = conn.prepare(
+        "UPDATE playlist_entries SET position = ?1 WHERE id = ?2 AND playlist_id = ?3",
+    )?;
+    for (i, id) in entry_ids.iter().enumerate() {
+        stmt.execute(params![i as i64, id, playlist_id])?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_conn() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        conn
+    }
+
+    fn entry_paths(conn: &Connection, playlist_id: i64) -> Vec<String> {
+        let mut stmt = conn
+            .prepare("SELECT path FROM playlist_entries WHERE playlist_id = ?1 ORDER BY position, id")
+            .unwrap();
+        stmt.query_map([playlist_id], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+    }
+
+    fn entry_ids(conn: &Connection, playlist_id: i64) -> Vec<i64> {
+        let mut stmt = conn
+            .prepare("SELECT id FROM playlist_entries WHERE playlist_id = ?1 ORDER BY position, id")
+            .unwrap();
+        stmt.query_map([playlist_id], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn playlist_add_dedupes_reorders_and_hides_missing() {
+        let conn = test_conn();
+        let id = create_playlist(&conn, "测试").unwrap();
+        let paths = ["a.flac", "b.flac", "c.flac"].map(String::from);
+
+        assert_eq!(playlist_add(&conn, id, &paths).unwrap(), (3, 0));
+        assert_eq!(
+            playlist_add(&conn, id, &["b.flac".to_string()]).unwrap(),
+            (0, 1),
+            "重复曲目应被跳过"
+        );
+        assert_eq!(entry_paths(&conn, id), ["a.flac", "b.flac", "c.flac"]);
+
+        // 曲库中存在 a.flac：只有它能联表返回，缺失的条目保留但不显示
+        conn.execute(
+            "INSERT INTO tracks (path, title, artist, album, album_artist, genre, duration_ms, added_at)
+             VALUES ('a.flac', 'A', 'X', 'Y', 'X', 'G', 1000, 0)",
+            [],
+        )
+        .unwrap();
+        assert_eq!(list_playlists(&conn).unwrap()[0].count, 1);
+        let visible = playlist_tracks(&conn, id).unwrap();
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].track.path, "a.flac");
+
+        let ids = entry_ids(&conn, id);
+        playlist_reorder(&conn, id, &[ids[2], ids[0], ids[1]]).unwrap();
+        assert_eq!(entry_paths(&conn, id), ["c.flac", "a.flac", "b.flac"]);
+
+        playlist_remove_entries(&conn, id, &[ids[0]]).unwrap();
+        assert_eq!(entry_paths(&conn, id), ["c.flac", "b.flac"]);
+
+        delete_playlist(&conn, id).unwrap();
+        assert!(list_playlists(&conn).unwrap().is_empty());
+    }
 }

@@ -3,9 +3,12 @@ import {
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import { api, type Track } from "@/lib/api";
+import { api, type PlaylistSummary, type Track } from "@/lib/api";
 import { formatTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Play } from "lucide-react";
@@ -17,6 +20,10 @@ interface TrackListProps {
   playing?: boolean;
   onPlay: (tracks: Track[], start: number) => void;
   onEnqueue: (tracks: Track[]) => void;
+  playlists?: PlaylistSummary[];
+  onAddToPlaylist?: (playlistId: number | null, tracks: Track[]) => void;
+  onRemoveFromPlaylist?: (tracks: Track[]) => void;
+  onReorder?: (from: number, to: number) => void;
   showArtist?: boolean;
   showAlbum?: boolean;
   showGenre?: boolean;
@@ -29,6 +36,10 @@ export function TrackList({
   playing,
   onPlay,
   onEnqueue,
+  playlists,
+  onAddToPlaylist,
+  onRemoveFromPlaylist,
+  onReorder,
   showArtist = true,
   showAlbum = true,
   showGenre = false,
@@ -39,6 +50,7 @@ export function TrackList({
   selectedRef.current = selected;
   const anchorRef = useRef(-1);
   const menuIndexRef = useRef(-1);
+  const dragFromRef = useRef(-1);
   const currentRowRef = useRef<HTMLDivElement | null>(null);
   const lastCurrentRef = useRef<number | null | undefined>(undefined);
 
@@ -122,9 +134,34 @@ export function TrackList({
                   key={t.id}
                   data-row-index={i}
                   ref={isCurrent ? currentRowRef : undefined}
+                  draggable={!!onReorder}
+                  onDragStart={
+                    onReorder
+                      ? (e) => {
+                          dragFromRef.current = i;
+                          e.dataTransfer.effectAllowed = "move";
+                          e.dataTransfer.setData("text/plain", String(i));
+                        }
+                      : undefined
+                  }
+                  onDragOver={onReorder ? (e) => e.preventDefault() : undefined}
+                  onDrop={
+                    onReorder
+                      ? (e) => {
+                          e.preventDefault();
+                          const from = dragFromRef.current;
+                          dragFromRef.current = -1;
+                          if (from >= 0 && from !== i) onReorder(from, i);
+                        }
+                      : undefined
+                  }
+                  onDragEnd={() => {
+                    dragFromRef.current = -1;
+                  }}
                   className={cn(
                     cols,
-                    "cursor-default select-none transition-colors",
+                    onReorder ? "cursor-grab active:cursor-grabbing" : "cursor-default",
+                    "select-none transition-colors",
                     selected.has(t.id) && "bg-accent/70",
                     !selected.has(t.id) && "hover:bg-accent/35",
                   )}
@@ -182,6 +219,44 @@ export function TrackList({
         >
           加入播放队列
         </ContextMenuItem>
+        {onAddToPlaylist && (
+          <ContextMenuSub>
+            <ContextMenuSubTrigger disabled={!menuTarget}>加入播放列表</ContextMenuSubTrigger>
+            <ContextMenuSubContent className="w-48">
+              <ContextMenuItem
+                onClick={() => {
+                  const sel = pickSelected();
+                  if (sel.length) onAddToPlaylist(null, sel);
+                }}
+              >
+                新建播放列表…
+              </ContextMenuItem>
+              {playlists && playlists.length > 0 && <ContextMenuSeparator />}
+              {playlists?.map((p) => (
+                <ContextMenuItem
+                  key={p.id}
+                  onClick={() => {
+                    const sel = pickSelected();
+                    if (sel.length) onAddToPlaylist(p.id, sel);
+                  }}
+                >
+                  {p.name}
+                </ContextMenuItem>
+              ))}
+            </ContextMenuSubContent>
+          </ContextMenuSub>
+        )}
+        {onRemoveFromPlaylist && (
+          <ContextMenuItem
+            disabled={!menuTarget}
+            onClick={() => {
+              const sel = pickSelected();
+              if (sel.length) onRemoveFromPlaylist(sel);
+            }}
+          >
+            从播放列表移除
+          </ContextMenuItem>
+        )}
         <ContextMenuSeparator />
         <ContextMenuItem
           disabled={!menuTarget}

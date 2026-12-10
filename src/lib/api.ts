@@ -38,6 +38,22 @@ export interface PlayerSnapshot {
   current: QueueTrack | null;
 }
 
+export interface PlaylistSummary {
+  id: number;
+  name: string;
+  count: number;
+  cover: string | null;
+}
+
+export interface PlaylistEntry extends Track {
+  entry_id: number;
+}
+
+export interface PlaylistAddResult {
+  added: number;
+  skipped: number;
+}
+
 export interface AppInfo {
   version: string;
   data_dir: string;
@@ -92,4 +108,19 @@ export const api = {
   queueRemove: (index: number) => invoke<void>("queue_remove", { index }),
   queueJump: (index: number) => invoke<void>("queue_jump", { index }),
   queueClear: () => invoke<void>("queue_clear"),
+
+  listPlaylists: () => invoke<PlaylistSummary[]>("list_playlists"),
+  playlistTracks: (playlistId: number) =>
+    invoke<PlaylistEntry[]>("playlist_tracks", { playlistId }),
+  createPlaylist: (name: string, ids: number[]) =>
+    invoke<number>("create_playlist", { name, ids }),
+  renamePlaylist: (playlistId: number, name: string) =>
+    invoke<void>("rename_playlist", { playlistId, name }),
+  deletePlaylist: (playlistId: number) => invoke<void>("delete_playlist", { playlistId }),
+  playlistAdd: (playlistId: number, ids: number[]) =>
+    invoke<PlaylistAddResult>("playlist_add", { playlistId, ids }),
+  playlistRemove: (playlistId: number, entryIds: number[]) =>
+    invoke<void>("playlist_remove_entries", { playlistId, entryIds }),
+  playlistReorder: (playlistId: number, entryIds: number[]) =>
+    invoke<void>("playlist_reorder", { playlistId, entryIds }),
 };

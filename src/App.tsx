@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { PlayerQueuePanel } from "@/components/player-queue-panel";
+import { NewPlaylistDialog } from "@/components/playlist-dialogs";
 import { SettingsDialog } from "@/components/settings-dialog";
 import { TopBar, type NavKind } from "@/components/top-bar";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -16,6 +17,8 @@ import {
   GenreDetailView,
   GenresView,
   LibraryEmpty,
+  PlaylistDetailView,
+  PlaylistsView,
   SearchView,
   TracksView,
   type ViewActions,
@@ -23,9 +26,10 @@ import {
 import { useColorTheme } from "@/hooks/use-color-theme";
 import { useLibrary } from "@/hooks/use-library";
 import { usePlayer } from "@/hooks/use-player";
+import { usePlaylists } from "@/hooks/use-playlists";
 import { useTexture } from "@/hooks/use-texture";
 import { useZoom } from "@/hooks/use-zoom";
-import { api, initAppInfo, type AppInfo } from "@/lib/api";
+import { api, initAppInfo, type AppInfo, type Track } from "@/lib/api";
 import { groupAlbums, groupArtists, groupGenres, searchAll } from "@/lib/library";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -37,7 +41,9 @@ type View =
   | { kind: "artists" }
   | { kind: "artist"; name: string }
   | { kind: "genres" }
-  | { kind: "genre"; name: string };
+  | { kind: "genre"; name: string }
+  | { kind: "playlists" }
+  | { kind: "playlist"; id: number };
 
 function navKindOf(v: View): NavKind {
   switch (v.kind) {
@@ -50,6 +56,9 @@ function navKindOf(v: View): NavKind {
     case "genres":
     case "genre":
       return "genres";
+    case "playlists":
+    case "playlist":
+      return "playlists";
     default:
       return "tracks";
   }
@@ -59,6 +68,7 @@ export default function App() {
   const library = useLibrary();
   const player = usePlayer();
   const zoom = useZoom();
+  const { playlists, refresh: refreshPlaylists } = usePlaylists();
   const { setColorTheme, custom, randomize, overrideToken, resetToken, resetMode } = useColorTheme();
   const { texture, setLevel: setTextureLevel } = useTexture();
   const [info, setInfo] = useState<AppInfo | null>(null);
@@ -69,6 +79,7 @@ export default function App() {
   const [query, setQuery] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [fabOpen, setFabOpen] = useState(false);
+  const [newPlaylistTracks, setNewPlaylistTracks] = useState<Track[] | null>(null);
 
   const { tracks, folders, scanning, progress, refresh } = library;
   const folderCounts = useMemo(() => {
@@ -159,6 +170,28 @@ export default function App() {
           .then(() => toast.success(`已加入播放队列 · ${list.length} 首`))
           .catch((e) => toast.error(`加入队列失败：${e}`));
       },
+      playlists,
+      addToPlaylist: (playlistId, list) => {
+        if (playlistId == null) {
+          setNewPlaylistTracks(list);
+          return;
+        }
+        const target = playlists.find((p) => p.id === playlistId);
+        api
+          .playlistAdd(
+            playlistId,
+            list.map((t) => t.id),
+          )
+          .then((r) => {
+            toast.success(
+              `已加入「${target?.name ?? "播放列表"}」${r.added} 首${r.skipped ? `，跳过 ${r.skipped} 首已存在` : ""}`,
+            );
+            refreshPlaylists();
+          })
+          .catch((e) => toast.error(`加入播放列表失败：${e}`));
+      },
+      refreshPlaylists,
+      openPlaylist: (id) => navigate({ kind: "playlist", id }),
       openAlbum: (key) => navigate({ kind: "album", key }),
       openArtist: (name) => navigate({ kind: "artist", name }),
       openGenre: (name) => navigate({ kind: "genre", name }),
@@ -166,7 +199,7 @@ export default function App() {
       canGoBack: history.length > 0,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [player, navigate, history.length],
+    [player, navigate, history.length, playlists, refreshPlaylists],
   );
 
   const pickFolder = async () => {
@@ -202,6 +235,7 @@ export default function App() {
   const album = view.kind === "album" ? albums.find((a) => a.key === view.key) : undefined;
   const artist = view.kind === "artist" ? artists.find((a) => a.name === view.name) : undefined;
   const genre = view.kind === "genre" ? genres.find((g) => g.name === view.name) : undefined;
+  const playlist = view.kind === "playlist" ? playlists.find((p) => p.id === view.id) : undefined;
   const searchActive = query.trim().length > 0;
 
   // 右下角悬浮组作用的曲目集合（列表页与搜索结果页）
@@ -253,6 +287,20 @@ export default function App() {
   } else if (view.kind === "genre" && genre) {
     content = (
       <GenreDetailView genre={genre} currentId={currentId} playing={playing} actions={actions} />
+    );
+  } else if (view.kind === "playlists") {
+    content = <PlaylistsView actions={actions} />;
+  } else if (view.kind === "playlist") {
+    content = playlist ? (
+      <PlaylistDetailView
+        playlist={playlist}
+        libraryTracks={tracks}
+        currentId={currentId}
+        playing={playing}
+        actions={actions}
+      />
+    ) : (
+      <PlaylistsView actions={actions} />
     );
   } else {
     content = (
@@ -328,6 +376,17 @@ export default function App() {
           )}
         </main>
       </div>
+      <NewPlaylistDialog
+        open={newPlaylistTracks !== null}
+        onOpenChange={(open) => {
+          if (!open) setNewPlaylistTracks(null);
+        }}
+        tracks={newPlaylistTracks ?? []}
+        onCreated={() => {
+          setNewPlaylistTracks(null);
+          refreshPlaylists();
+        }}
+      />
       <SettingsDialog
         open={settingsOpen}
         onOpenChange={setSettingsOpen}

@@ -233,6 +233,96 @@ fn queue_clear(state: State<'_, AppState>) -> Result<(), String> {
     Ok(())
 }
 
+// ---------- 播放列表 ----------
+
+#[derive(Serialize)]
+struct PlaylistAddResult {
+    added: i64,
+    skipped: i64,
+}
+
+#[tauri::command]
+fn list_playlists(state: State<'_, AppState>) -> Result<Vec<db::PlaylistSummary>, String> {
+    let conn = ok(db::connect(&state.db_path))?;
+    ok(db::list_playlists(&conn))
+}
+
+#[tauri::command]
+fn playlist_tracks(
+    state: State<'_, AppState>,
+    playlist_id: i64,
+) -> Result<Vec<db::PlaylistEntry>, String> {
+    let conn = ok(db::connect(&state.db_path))?;
+    ok(db::playlist_tracks(&conn, playlist_id))
+}
+
+#[tauri::command]
+fn create_playlist(state: State<'_, AppState>, name: String, ids: Vec<i64>) -> Result<i64, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("播放列表名称不能为空".into());
+    }
+    let conn = ok(db::connect(&state.db_path))?;
+    let id = ok(db::create_playlist(&conn, name))?;
+    let tracks = ok(db::tracks_by_ids(&conn, &ids))?;
+    let paths: Vec<String> = tracks.into_iter().map(|t| t.path).collect();
+    ok(db::playlist_add(&conn, id, &paths))?;
+    Ok(id)
+}
+
+#[tauri::command]
+fn rename_playlist(
+    state: State<'_, AppState>,
+    playlist_id: i64,
+    name: String,
+) -> Result<(), String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("播放列表名称不能为空".into());
+    }
+    let conn = ok(db::connect(&state.db_path))?;
+    ok(db::rename_playlist(&conn, playlist_id, name))
+}
+
+#[tauri::command]
+fn delete_playlist(state: State<'_, AppState>, playlist_id: i64) -> Result<(), String> {
+    let conn = ok(db::connect(&state.db_path))?;
+    ok(db::delete_playlist(&conn, playlist_id))
+}
+
+#[tauri::command]
+fn playlist_add(
+    state: State<'_, AppState>,
+    playlist_id: i64,
+    ids: Vec<i64>,
+) -> Result<PlaylistAddResult, String> {
+    let conn = ok(db::connect(&state.db_path))?;
+    let tracks = ok(db::tracks_by_ids(&conn, &ids))?;
+    let paths: Vec<String> = tracks.into_iter().map(|t| t.path).collect();
+    let (added, skipped) = ok(db::playlist_add(&conn, playlist_id, &paths))?;
+    Ok(PlaylistAddResult { added, skipped })
+}
+
+#[tauri::command]
+fn playlist_remove_entries(
+    state: State<'_, AppState>,
+    playlist_id: i64,
+    entry_ids: Vec<i64>,
+) -> Result<(), String> {
+    let conn = ok(db::connect(&state.db_path))?;
+    ok(db::playlist_remove_entries(&conn, playlist_id, &entry_ids))
+}
+
+#[tauri::command]
+fn playlist_reorder(
+    state: State<'_, AppState>,
+    playlist_id: i64,
+    entry_ids: Vec<i64>,
+) -> Result<(), String> {
+    let conn = ok(db::connect(&state.db_path))?;
+    ok(db::playlist_reorder(&conn, playlist_id, &entry_ids))
+}
+
 // ---------- 启动 ----------
 
 pub fn run() {
@@ -306,7 +396,15 @@ pub fn run() {
             set_shuffle,
             queue_remove,
             queue_jump,
-            queue_clear
+            queue_clear,
+            list_playlists,
+            playlist_tracks,
+            create_playlist,
+            rename_playlist,
+            delete_playlist,
+            playlist_add,
+            playlist_remove_entries,
+            playlist_reorder
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
