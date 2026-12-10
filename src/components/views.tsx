@@ -391,7 +391,7 @@ export function LibraryEmpty({
             <Disc3 className="size-6 text-muted-foreground" />
           </div>
           <div>
-            <h1 className="text-lg font-semibold">
+            <h1 className="text-sm font-semibold">
               {hasFolders ? "没有找到音频文件" : "还没有音乐"}
             </h1>
             <p className="mt-1 text-xs text-muted-foreground">

@@ -171,9 +171,12 @@ export function PlayerQueuePanel({ player }: PlayerQueuePanelProps) {
               {current?.artist ?? "双击曲目开始播放"}
             </div>
           </div>
-          <div>
+          <div className="flex items-center gap-2">
+            <span className="w-9 shrink-0 text-right text-[10px] tabular-nums text-muted-foreground">
+              {formatTime(position)}
+            </span>
             <Slider
-              className={SLIM_SLIDER}
+              className={cn("flex-1", SLIM_SLIDER)}
               value={[Math.min(position, Math.max(duration, 1))]}
               max={Math.max(duration, 1)}
               disabled={!current}
@@ -184,10 +187,9 @@ export function PlayerQueuePanel({ player }: PlayerQueuePanelProps) {
               }}
               aria-label="播放进度"
             />
-            <div className="mt-0.5 flex justify-between text-[10px] tabular-nums text-muted-foreground">
-              <span>{formatTime(position)}</span>
-              <span>{formatTime(duration)}</span>
-            </div>
+            <span className="w-9 shrink-0 text-right text-[10px] tabular-nums text-muted-foreground">
+              {formatTime(duration)}
+            </span>
           </div>
           <div className="flex items-center justify-between">
             <Button

@@ -1,5 +1,5 @@
 import { open } from "@tauri-apps/plugin-dialog";
-import { Loader2, Play, Shuffle } from "lucide-react";
+import { Loader2, MoreHorizontal, Play, Shuffle } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
@@ -57,7 +57,7 @@ export default function App() {
   const library = useLibrary();
   const player = usePlayer();
   const zoom = useZoom();
-  const { colorTheme, setColorTheme } = useColorTheme();
+  const { colorTheme, setColorTheme, custom, randomize, setBase } = useColorTheme();
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [booted, setBooted] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);
@@ -65,8 +65,20 @@ export default function App() {
   const [history, setHistory] = useState<View[]>([]);
   const [query, setQuery] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [fabOpen, setFabOpen] = useState(false);
 
   const { tracks, folders, scanning, progress, refresh } = library;
+  const folderCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const f of folders) {
+      const prefix = f.toLowerCase().replace(/[\\/]+$/, "");
+      counts[f] = tracks.filter((t) =>
+        t.path.toLowerCase().startsWith(`${prefix}\\`) ||
+        t.path.toLowerCase().startsWith(`${prefix}/`),
+      ).length;
+    }
+    return counts;
+  }, [tracks, folders]);
   const albums = useMemo(() => groupAlbums(tracks), [tracks]);
   const artists = useMemo(() => groupArtists(tracks), [tracks]);
   const genres = useMemo(() => groupGenres(tracks), [tracks]);
@@ -96,6 +108,9 @@ export default function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [player]);
+
+  // 切换视图或搜索时收起右下角菜单
+  useEffect(() => setFabOpen(false), [view, query]);
 
   const navigate = useCallback(
     (v: View) => {
@@ -256,30 +271,44 @@ export default function App() {
           {floatingTracks && floatingTracks.length > 0 && (
             <div className="pointer-events-none absolute right-4 bottom-4 z-20">
               <div className="group pointer-events-auto flex flex-col items-end gap-1.5">
-                <div className="pointer-events-none flex translate-y-2 flex-col items-end gap-1.5 opacity-0 transition-all duration-150 group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100">
+                <div
+                  className={cn(
+                    "flex flex-col items-end gap-1.5 transition-all duration-150",
+                    fabOpen
+                      ? "pointer-events-auto translate-y-0 opacity-100"
+                      : "pointer-events-none translate-y-2 opacity-0 group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100",
+                  )}
+                >
                   <Button
                     size="xs"
                     variant="secondary"
                     className="rounded-full shadow-lg"
-                    onClick={() => actions.playShuffled(floatingTracks)}
+                    onClick={() => {
+                      setFabOpen(false);
+                      actions.playShuffled(floatingTracks);
+                    }}
                   >
                     <Shuffle /> 随机播放
                   </Button>
                   <Button
                     size="xs"
                     className="rounded-full shadow-lg"
-                    onClick={() => actions.play(floatingTracks, 0)}
+                    onClick={() => {
+                      setFabOpen(false);
+                      actions.play(floatingTracks, 0);
+                    }}
                   >
                     <Play /> 播放全部
                   </Button>
                 </div>
                 <Button
                   size="icon"
-                  className="size-10 rounded-full shadow-lg"
-                  onClick={() => actions.play(floatingTracks, 0)}
-                  aria-label="播放全部"
+                  className="size-8 rounded-full shadow-lg"
+                  onClick={() => setFabOpen((v) => !v)}
+                  aria-label="更多操作"
+                  aria-expanded={fabOpen}
                 >
-                  <Play className="size-4 fill-current" />
+                  <MoreHorizontal className="size-4" />
                 </Button>
               </div>
             </div>
@@ -291,8 +320,12 @@ export default function App() {
         onOpenChange={setSettingsOpen}
         colorTheme={colorTheme}
         onColorThemeChange={setColorTheme}
+        customTheme={custom}
+        onRandomTheme={randomize}
+        onCustomBaseChange={setBase}
         info={info}
         folders={folders}
+        folderCounts={folderCounts}
         scanning={scanning}
         progress={progress}
         onPickFolder={pickFolder}
