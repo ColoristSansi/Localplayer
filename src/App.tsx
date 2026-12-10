@@ -25,6 +25,7 @@ import { usePlayer } from "@/hooks/use-player";
 import { useZoom } from "@/hooks/use-zoom";
 import { api, initAppInfo, type AppInfo } from "@/lib/api";
 import { groupAlbums, groupArtists, groupGenres, searchAll } from "@/lib/library";
+import { readPlayerStyle, savePlayerStyle, type PlayerStyle } from "@/lib/player-style";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -66,6 +67,9 @@ export default function App() {
   const [query, setQuery] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [fabOpen, setFabOpen] = useState(false);
+  const [playerStyle, setPlayerStyle] = useState<PlayerStyle>(readPlayerStyle);
+
+  useEffect(() => savePlayerStyle(playerStyle), [playerStyle]);
 
   const { tracks, folders, scanning, progress, refresh } = library;
   const folderCounts = useMemo(() => {
@@ -251,7 +255,7 @@ export default function App() {
 
   return (
     <div className="flex h-screen min-h-0 overflow-hidden bg-background text-foreground">
-      <PlayerQueuePanel player={player} />
+      <PlayerQueuePanel player={player} playerStyle={playerStyle} />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <TopBar
           active={activeKind}
@@ -292,6 +296,7 @@ export default function App() {
                   </Button>
                   <Button
                     size="xs"
+                    variant="secondary"
                     className="rounded-full shadow-lg"
                     onClick={() => {
                       setFabOpen(false);
@@ -302,6 +307,7 @@ export default function App() {
                   </Button>
                 </div>
                 <Button
+                  variant="secondary"
                   size="icon"
                   className="size-8 rounded-full shadow-lg"
                   onClick={() => setFabOpen((v) => !v)}
@@ -323,6 +329,8 @@ export default function App() {
         customTheme={custom}
         onRandomTheme={randomize}
         onCustomBaseChange={setBase}
+        playerStyle={playerStyle}
+        onPlayerStyleChange={setPlayerStyle}
         info={info}
         folders={folders}
         folderCounts={folderCounts}

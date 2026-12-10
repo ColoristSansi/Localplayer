@@ -10,6 +10,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { COLOR_THEMES, type ColorThemeId } from "@/hooks/use-color-theme";
 import type { AppInfo, ScanProgress } from "@/lib/api";
 import type { CustomTheme } from "@/lib/color";
+import { PLAYER_STYLES, type PlayerStyle } from "@/lib/player-style";
 import { cn } from "@/lib/utils";
 import { ChevronRight, Dices, Folder, FolderPlus, RotateCw, X } from "lucide-react";
 import { useTheme } from "next-themes";
@@ -23,6 +24,8 @@ interface SettingsDialogProps {
   customTheme: CustomTheme | null;
   onRandomTheme: () => void;
   onCustomBaseChange: (hex: string) => void;
+  playerStyle: PlayerStyle;
+  onPlayerStyleChange: (style: PlayerStyle) => void;
   info: AppInfo | null;
   folders: string[];
   folderCounts: Record<string, number>;
@@ -54,6 +57,8 @@ export function SettingsDialog({
   customTheme,
   onRandomTheme,
   onCustomBaseChange,
+  playerStyle,
+  onPlayerStyleChange,
   info,
   folders,
   folderCounts,
@@ -150,6 +155,23 @@ export function SettingsDialog({
                 />
                 定制主色
               </label>
+            </div>
+          </section>
+
+          <section>
+            <h3 className="mb-2 text-xs font-semibold">播放区样式</h3>
+            <div className="flex gap-2">
+              {PLAYER_STYLES.map((opt) => (
+                <Button
+                  key={opt.id}
+                  size="sm"
+                  className="text-xs"
+                  variant={playerStyle === opt.id ? "secondary" : "outline"}
+                  onClick={() => onPlayerStyleChange(opt.id)}
+                >
+                  {opt.name}
+                </Button>
+              ))}
             </div>
           </section>
 

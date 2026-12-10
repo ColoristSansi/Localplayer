@@ -6,6 +6,7 @@ import { Slider } from "@/components/ui/slider";
 import type { Player } from "@/hooks/use-player";
 import { coverSrc, type QueueTrack } from "@/lib/api";
 import { formatTime } from "@/lib/format";
+import type { PlayerStyle } from "@/lib/player-style";
 import { cn } from "@/lib/utils";
 import {
   Pause,
@@ -58,16 +59,15 @@ function BigCover({ track }: { track?: QueueTrack | null }) {
       />
     );
   }
-  return (
-    <BrandCover name={track?.title ?? "Localplayer"} className="h-full w-full rounded-lg" />
-  );
+  return <BrandCover name={track?.title ?? "Localplayer"} className="h-full w-full rounded-lg" />;
 }
 
 interface PlayerQueuePanelProps {
   player: Player;
+  playerStyle: PlayerStyle;
 }
 
-export function PlayerQueuePanel({ player }: PlayerQueuePanelProps) {
+export function PlayerQueuePanel({ player, playerStyle }: PlayerQueuePanelProps) {
   const snap = player.snap;
   const current = snap?.current ?? null;
   const queue = snap?.queue ?? [];
@@ -151,14 +151,17 @@ export function PlayerQueuePanel({ player }: PlayerQueuePanelProps) {
     }
   };
 
-  return (
-    <aside
-      ref={asideRef}
-      style={{ width }}
-      className="relative flex h-full shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground"
+  const playerSection = (
+    <div
+      style={{ height: `${pct * 100}%` }}
+      className={cn("flex min-h-0 shrink-0 flex-col", playerStyle === "flat" ? "p-3" : "p-2")}
     >
-      {/* 播放区：高度可拖动（封面自适应，控制键固定） */}
-      <div style={{ height: `${pct * 100}%` }} className="flex min-h-0 shrink-0 flex-col p-3">
+      <div
+        className={cn(
+          "flex min-h-0 flex-1 flex-col",
+          playerStyle === "card" && "rounded-xl border bg-card p-2.5 shadow-md",
+        )}
+      >
         <div className="flex min-h-0 flex-1 items-center justify-center">
           <BigCover track={current} />
         </div>
@@ -172,9 +175,6 @@ export function PlayerQueuePanel({ player }: PlayerQueuePanelProps) {
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <span className="w-9 shrink-0 text-right text-[10px] tabular-nums text-muted-foreground">
-              {formatTime(position)}
-            </span>
             <Slider
               className={cn("flex-1", SLIM_SLIDER)}
               value={[Math.min(position, Math.max(duration, 1))]}
@@ -187,8 +187,8 @@ export function PlayerQueuePanel({ player }: PlayerQueuePanelProps) {
               }}
               aria-label="播放进度"
             />
-            <span className="w-9 shrink-0 text-right text-[10px] tabular-nums text-muted-foreground">
-              {formatTime(duration)}
+            <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">
+              {formatTime(position)}/{formatTime(duration)}
             </span>
           </div>
           <div className="flex items-center justify-between">
@@ -250,20 +250,24 @@ export function PlayerQueuePanel({ player }: PlayerQueuePanelProps) {
           </div>
         </div>
       </div>
+    </div>
+  );
 
-      {/* 播放区与队列的分界线 */}
-      <div
-        className="group relative h-1.5 shrink-0 cursor-row-resize border-y border-transparent transition-colors hover:border-border hover:bg-accent/30"
-        onPointerDown={startResizeHeight}
-        aria-label="拖动调整播放区高度"
-      >
-        <div className="absolute inset-x-0 top-1/2 mx-auto h-0.5 w-8 -translate-y-1/2 rounded-full bg-border opacity-0 transition-opacity group-hover:opacity-100" />
-      </div>
+  // 播放区与队列的分界线
+  const resizeHandle = (
+    <div
+      className="group relative h-1.5 shrink-0 cursor-row-resize border-y border-transparent transition-colors hover:border-border hover:bg-accent/30"
+      onPointerDown={startResizeHeight}
+      aria-label="拖动调整播放区高度"
+    >
+      <div className="absolute inset-x-0 top-1/2 mx-auto h-0.5 w-8 -translate-y-1/2 rounded-full bg-border opacity-0 transition-opacity group-hover:opacity-100" />
+    </div>
+  );
 
+  const queueSection = (
+    <>
       <div className="flex shrink-0 items-center justify-between px-3 py-1.5">
-        <span className="text-[11px] text-muted-foreground">
-          播放队列 · {queue.length} 首
-        </span>
+        <span className="text-[11px] text-muted-foreground">播放队列 · {queue.length} 首</span>
         <Button
           size="xs"
           variant="ghost"
@@ -323,6 +327,25 @@ export function PlayerQueuePanel({ player }: PlayerQueuePanelProps) {
           )}
         </div>
       </ScrollArea>
+    </>
+  );
+
+  return (
+    <aside
+      ref={asideRef}
+      style={{ width }}
+      className="relative flex h-full shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground"
+    >
+      <div
+        className={cn(
+          "flex min-h-0 flex-1 flex-col",
+          playerStyle === "rail" && "m-1.5 overflow-hidden rounded-xl border bg-card shadow-md",
+        )}
+      >
+        {playerSection}
+        {resizeHandle}
+        {queueSection}
+      </div>
 
       <div
         className="absolute inset-y-0 -right-0.5 w-1.5 cursor-col-resize transition-colors hover:bg-primary/30"
