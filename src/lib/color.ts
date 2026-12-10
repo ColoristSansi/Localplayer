@@ -15,7 +15,7 @@ export interface ThemeTokens {
   brandFg: string;
 }
 
-/** 可自定义的 12 个颜色令牌（顺序即设置面板展示顺序） */
+/** 可自定义的颜色令牌（顺序即编号；焦点环不开放自定义，内部跟随强调色） */
 export const TOKEN_KEYS = [
   ["bg", "背景"],
   ["fg", "前景"],
@@ -26,7 +26,6 @@ export const TOKEN_KEYS = [
   ["accent", "悬停底"],
   ["border", "描边"],
   ["mutedFg", "次要文字"],
-  ["ring", "焦点环"],
   ["brand", "强调色"],
   ["brandFg", "强调文字"],
 ] as const;

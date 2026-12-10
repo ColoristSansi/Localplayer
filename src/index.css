@@ -620,6 +620,12 @@
   }
 }
 
+/* 移除界面焦点环（用户要求；键盘焦点将没有可见提示，属可访问性取舍） */
+:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
 /* —— 质感与纹理 ——
    三个分项各自独立：--grain-opacity 颗粒浓度、--glow-opacity 光晕亮度、--glass-blur 磨砂强度（由 useTexture 内联写入）。 */
 :root {

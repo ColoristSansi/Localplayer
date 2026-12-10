@@ -72,11 +72,11 @@ const themeOptions = [
 const SWATCH_INPUT =
   "size-4 cursor-pointer appearance-none rounded-sm border-0 bg-transparent p-0 [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:rounded-sm [&::-webkit-color-swatch]:border-0";
 
-/** 色板分组（编号仍按 TOKEN_KEYS 顺序） */
+/** 色板分组（编号按 TOKEN_KEYS 顺序） */
 const TOKEN_GROUPS: { title: string; keys: TokenKey[] }[] = [
   { title: "表面", keys: ["bg", "card", "popover", "sidebar", "muted", "accent"] },
   { title: "文字", keys: ["fg", "mutedFg"] },
-  { title: "组件", keys: ["border", "ring", "brand", "brandFg"] },
+  { title: "组件", keys: ["border", "brand", "brandFg"] },
 ];
 
 const tokenLabel = (key: TokenKey) => TOKEN_KEYS.find(([k]) => k === key)?.[1] ?? key;
@@ -140,9 +140,6 @@ function ThemeLayoutPreview({
           >
             <span {...r("brandFg", { background: tokens.brand, color: tokens.brandFg })} className="rounded-sm px-1">
               强调
-            </span>
-            <span {...r("ring", { borderColor: tokens.ring })} className="ml-1 rounded-sm border px-1">
-              焦点
             </span>
           </div>
         </div>
