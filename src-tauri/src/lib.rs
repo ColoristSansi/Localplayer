@@ -1,5 +1,6 @@
 mod db;
 mod lyrics;
+mod lyrics_online;
 mod player;
 mod scan;
 
@@ -112,6 +113,47 @@ fn track_lyrics(state: State<'_, AppState>, id: i64) -> Result<Option<String>, S
         return Ok(None);
     };
     Ok(lyrics::read_for_audio(Path::new(&track.path)))
+}
+
+/// 保存歌词：先写同目录 `.lrc`，再按用户选择写音频标签（失败只影响标签，`.lrc` 已保存）。
+#[tauri::command]
+fn save_lyrics(
+    state: State<'_, AppState>,
+    id: i64,
+    lines: Vec<lyrics::LyricLine>,
+    write_tag: bool,
+    header: Vec<String>,
+) -> Result<lyrics::SaveLyricsResult, String> {
+    let conn = ok(db::connect(&state.db_path))?;
+    let tracks = ok(db::tracks_by_ids(&conn, &[id]))?;
+    let Some(track) = tracks.first() else {
+        return Err("曲目不存在".into());
+    };
+    let text = lyrics::serialize_lrc_with_header(&lines, &header)?;
+    let audio = Path::new(&track.path);
+    let lrc_path = lyrics::write_sidecar(audio, &text)?;
+    let tag = write_tag.then(|| lyrics::write_embedded(audio, &text));
+    Ok(lyrics::SaveLyricsResult {
+        lrc_path: lrc_path.display().to_string(),
+        tag,
+    })
+}
+
+/// 在线搜索歌词：先 LRCLIB，未命中再网易云。只有用户点击才发起请求。
+#[tauri::command]
+async fn search_lyrics(
+    title: String,
+    artist: String,
+    album: String,
+    duration_ms: i64,
+) -> Result<Vec<lyrics_online::LyricsCandidate>, String> {
+    lyrics_online::search(&title, &artist, &album, duration_ms).await
+}
+
+/// 按网易云歌曲 id 取 LRC（只用于用户选中的单条结果）。
+#[tauri::command]
+async fn netease_lyrics(id: i64) -> Result<String, String> {
+    lyrics_online::netease_lyric(id).await
 }
 
 fn spawn_scan(app: &AppHandle, state: &AppState) {
@@ -440,6 +482,9 @@ pub fn run() {
             is_scanning,
             reveal_in_explorer,
             track_lyrics,
+            save_lyrics,
+            search_lyrics,
+            netease_lyrics,
             player_state,
             play_queue,
             play_shuffled,

@@ -168,6 +168,8 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.code !== "Space" || e.repeat) return;
+      // 对话框打开时不抢空格（歌词对轴等需要空格）
+      if (document.querySelector('[role="dialog"]')) return;
       const el = e.target as HTMLElement | null;
       if (el?.closest("input, textarea, select, button, [contenteditable='true']")) return;
       e.preventDefault();

@@ -7,8 +7,9 @@ export interface LyricLine {
 const TIME_TAG = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
 const META_TAG = /^\[[a-zA-Z]+:/;
 
-/** 解析 LRC：一行可带多个时间戳；带时间戳的行按时间排序，无时间戳时整篇平铺 */
-export function parseLyrics(raw: string): LyricLine[] {
+/** 解析 LRC：一行可带多个时间戳；带时间戳的行按时间排序，无时间戳时整篇平铺。
+ *  编辑器用 keepUntimed 保留混在时间轴里的无时间戳行，避免保存时丢行。 */
+export function parseLyrics(raw: string, options?: { keepUntimed?: boolean }): LyricLine[] {
   const lines: LyricLine[] = [];
   let timed = false;
   for (const line of raw.split(/\r?\n/)) {
@@ -28,7 +29,16 @@ export function parseLyrics(raw: string): LyricLine[] {
       lines.push({ time: -1, text });
     }
   }
-  return timed ? lines.filter((l) => l.time >= 0).sort((a, b) => a.time - b.time) : lines;
+  if (!timed || options?.keepUntimed) return lines;
+  return lines.filter((l) => l.time >= 0).sort((a, b) => a.time - b.time);
+}
+
+/** 提取 `.lrc` 元数据行（[ti:]、[ar:]、[offset:] 等）；编辑保存时原样保留，避免丢掉 offset */
+export function lyricMetadata(raw: string): string[] {
+  return raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && META_TAG.test(line));
 }
 
 /** 当前行：最后一个时间戳不超过 position 的行；无时间戳返回 -1 */

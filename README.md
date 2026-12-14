@@ -2,7 +2,7 @@
 
 本地音乐播放器 · Windows 桌面应用
 
-离线扫描本地音乐文件夹、建立曲库并播放。界面使用 shadcn/ui，Rust 端负责解码与出声（Symphonia → rodio），全程不依赖网络。
+离线扫描本地音乐文件夹、建立曲库并播放。界面使用 shadcn/ui，Rust 端负责解码与出声（Symphonia → rodio），除用户主动下载歌词外不依赖网络。
 
 ![主界面](docs/screenshots/main.png)
 
@@ -10,6 +10,7 @@
 
 - **曲库**：多文件夹管理；启动时增量扫描 + 手动全量重扫；lofty 读取标签与内嵌封面；GBK 老标签自动修复；损坏文件跳过并汇总
 - **播放**：双击播放；进度拖动 / 上一首下一首 / 随机 / 循环；音量在设置内调节（深色/浅色同款滑块）；重启恢复队列、进度、模式与音量
+- **歌词**：同目录 `.lrc` 优先、内嵌标签回退；面板内编辑文本/插入删除行、播放时空格逐行对轴与撤销；保存写 `.lrc` 并可在确认后写入 MP3/FLAC/M4A/OGG 内嵌歌词；按需从 LRCLIB 或网易云搜索下载（仅用户点击时联网）
 - **格式**：MP3、FLAC、AAC(M4A)、ALAC、WAV、Vorbis(OGG)、AIFF（Symphonia 原生支持）
 - **视图**：全部音乐 / 专辑 / 艺术家 / 流派 / 播放列表 / 搜索（艺术家·专辑·曲目分组结果）
 - **播放列表**：新建 / 重命名 / 删除；任意曲目列表右键加入（支持多选）或在详情页搜索添加；拖拽排序；播放、随机播放或整体加入队列；按文件路径关联曲库，重扫后仍保留
@@ -44,6 +45,7 @@
 | 前端 | React 19 + TypeScript + Vite + Tailwind CSS v4 + shadcn/ui |
 | 音频 | Symphonia 解码 → rodio 输出（全部在 Rust 端，前端只做遥控） |
 | 元数据 | lofty |
+| 网络 | reqwest（仅歌词下载，Windows 使用系统 TLS） |
 | 存储 | SQLite（rusqlite，WAL） |
 | 系统媒体 | souvlaki（Windows SMTC） |
 
@@ -80,6 +82,8 @@ src/                 React 前端（components/ hooks/ lib/）
 src-tauri/src/       Rust 后端
   ├─ db.rs           曲库存储（SQLite）
   ├─ scan.rs         文件夹扫描、标签与封面提取
+  ├─ lyrics.rs       歌词读取、LRC 序列化与标签安全写入
+  ├─ lyrics_online.rs 歌词搜索下载（唯一联网模块）
   └─ player.rs       播放引擎（rodio）与 SMTC 媒体控制
 docs/adr/            架构决策记录（ADR）
 docs/screenshots/    README 截图

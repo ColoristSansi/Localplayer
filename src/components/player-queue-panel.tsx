@@ -1,5 +1,6 @@
 import { BrandCover } from "@/components/brand-cover";
 import { Cover } from "@/components/cover";
+import { LyricsEditorDialog, LyricsSearchDialog } from "@/components/lyrics-dialogs";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Slider } from "@/components/ui/slider";
@@ -7,7 +8,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { Player } from "@/hooks/use-player";
 import { api, coverSrc, type QueueTrack } from "@/lib/api";
 import { formatTime } from "@/lib/format";
-import { activeLineIndex, parseLyrics } from "@/lib/lyrics";
+import { activeLineIndex, lyricMetadata, parseLyrics } from "@/lib/lyrics";
 import { cn } from "@/lib/utils";
 import {
   IconPause,
@@ -18,7 +19,7 @@ import {
   IconSkipBack,
   IconSkipForward,
 } from "@/components/transport-icons";
-import { X } from "lucide-react";
+import { Download, Pencil, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 const MIN_WIDTH = 260;
@@ -76,18 +77,29 @@ interface PlayerQueuePanelProps {
 }
 
 function LyricsPanel({
-  trackId,
+  track,
   positionMs,
+  playbackMs,
   onSeek,
 }: {
-  trackId: number | null;
+  track: QueueTrack | null;
   positionMs: number;
+  playbackMs: number;
   onSeek: (ms: number) => void;
 }) {
+  const trackId = track?.id ?? null;
   const [raw, setRaw] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
+  const [editor, setEditor] = useState<{
+    track: QueueTrack;
+    text: string | null;
+    metadata: string[];
+    notice?: string;
+  } | null>(null);
+  const [searching, setSearching] = useState<QueueTrack | null>(null);
   const activeRef = useRef<HTMLDivElement | null>(null);
 
-  // 切歌时重新读取歌词（只按曲目 id 取，路径由后端从曲库解析）
+  // 切歌或保存后重新读取歌词（只按曲目 id 取，路径由后端从曲库解析）
   useEffect(() => {
     let cancelled = false;
     setRaw(null);
@@ -103,6 +115,11 @@ function LyricsPanel({
     return () => {
       cancelled = true;
     };
+  }, [trackId, reload]);
+
+  // 切歌时只关闭下载窗口；编辑窗口冻结在原曲目，避免草稿丢失或写错曲目
+  useEffect(() => {
+    setSearching(null);
   }, [trackId]);
 
   const lines = useMemo(() => (raw ? parseLyrics(raw) : []), [raw]);
@@ -115,42 +132,92 @@ function LyricsPanel({
     activeRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
   }, [active]);
 
-  if (trackId == null) {
+  if (trackId == null || !track) {
     return (
       <div className="px-3 py-6 text-center text-[11px] text-muted-foreground">未在播放</div>
     );
   }
-  if (lines.length === 0) {
-    return (
-      <div className="px-3 py-6 text-center text-[11px] leading-relaxed text-muted-foreground">
-        未找到歌词：同目录同名 .lrc 文件
-      </div>
-    );
-  }
 
   return (
-    <ScrollArea className="min-h-0 flex-1">
-      <div className="space-y-1.5 px-4 py-3">
-        {lines.map((line, i) => (
-          <div
-            key={`${line.time}-${i}`}
-            ref={i === active ? activeRef : undefined}
-            onClick={timed ? () => onSeek(line.time) : undefined}
-            className={cn(
-              "text-center text-xs leading-relaxed transition-colors",
-              timed && "cursor-pointer hover:text-foreground",
-              i === active
-                ? "font-medium text-brand"
-                : timed
-                  ? "text-muted-foreground"
-                  : "text-foreground/80",
-            )}
-          >
-            {line.text}
-          </div>
-        ))}
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex shrink-0 items-center gap-1 px-2 pb-1">
+        <Button
+          size="xs"
+          variant="ghost"
+          className="h-6 px-2 text-[11px]"
+          onClick={() =>
+            setEditor({ track, text: raw, metadata: lyricMetadata(raw ?? "") })
+          }
+        >
+          <Pencil /> 编辑
+        </Button>
+        <Button
+          size="xs"
+          variant="ghost"
+          className="h-6 px-2 text-[11px]"
+          onClick={() => setSearching(track)}
+        >
+          <Download /> 下载歌词
+        </Button>
       </div>
-    </ScrollArea>
+
+      {lines.length === 0 ? (
+        <div className="px-3 py-6 text-center text-[11px] leading-relaxed text-muted-foreground">
+          未找到歌词：同目录 .lrc 或音频内嵌歌词。可「编辑」从空白/粘贴开始，或「下载歌词」。
+        </div>
+      ) : (
+        <ScrollArea className="min-h-0 flex-1">
+          <div className="space-y-1.5 px-4 py-3">
+            {lines.map((line, i) => (
+              <div
+                key={`${line.time}-${i}`}
+                ref={i === active ? activeRef : undefined}
+                onClick={timed ? () => onSeek(line.time) : undefined}
+                className={cn(
+                  "text-center text-xs leading-relaxed transition-colors",
+                  timed && "cursor-pointer hover:text-foreground",
+                  i === active
+                    ? "font-medium text-brand"
+                    : timed
+                      ? "text-muted-foreground"
+                      : "text-foreground/80",
+                )}
+              >
+                {line.text}
+              </div>
+            ))}
+          </div>
+        </ScrollArea>
+      )}
+
+      {editor && (
+        <LyricsEditorDialog
+          track={editor.track}
+          playbackTrackId={trackId}
+          initialText={editor.text}
+          initialMetadata={editor.metadata}
+          notice={editor.notice}
+          positionMs={playbackMs}
+          onClose={() => setEditor(null)}
+          onSaved={() => setReload((n) => n + 1)}
+        />
+      )}
+      {searching && (
+        <LyricsSearchDialog
+          track={searching}
+          onClose={() => setSearching(null)}
+          onPick={(text, source) => {
+            setSearching(null);
+            setEditor({
+              track: searching,
+              text,
+              metadata: lyricMetadata(text),
+              notice: `歌词来自${source}`,
+            });
+          }}
+        />
+      )}
+    </div>
   );
 }
 
@@ -394,7 +461,12 @@ export function PlayerQueuePanel({ player }: PlayerQueuePanelProps) {
           </div>
         </ScrollArea>
       ) : (
-        <LyricsPanel trackId={current?.id ?? null} positionMs={position} onSeek={player.seek} />
+        <LyricsPanel
+          track={current}
+          positionMs={position}
+          playbackMs={snap?.position_ms ?? 0}
+          onSeek={player.seek}
+        />
       )}
     </>
   );

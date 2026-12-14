@@ -80,6 +80,35 @@ export interface ScanProgress {
   total: number;
 }
 
+/** 编辑器提交的一行，time 为毫秒 */
+export interface NewLyricLine {
+  time: number;
+  text: string;
+}
+
+export type TagWriteResult =
+  | { status: "written" }
+  | { status: "unsupported" }
+  | { status: "failed"; message: string };
+
+export interface SaveLyricsResult {
+  lrc_path: string;
+  tag: TagWriteResult | null;
+}
+
+export interface LyricsCandidate {
+  source: "lrclib" | "netease";
+  id: number;
+  title: string;
+  artist: string;
+  album: string;
+  duration_ms: number;
+  /** null 表示要载入歌词后才能确认（网易云） */
+  synced: boolean | null;
+  /** LRCLIB 随搜索结果返回；网易云为 null，需再取 */
+  lyrics: string | null;
+}
+
 let coversDir = "";
 export function coverSrc(cover: string | null): string | null {
   if (!cover || !coversDir) return null;
@@ -101,6 +130,11 @@ export const api = {
   isScanning: () => invoke<boolean>("is_scanning"),
   reveal: (path: string) => invoke<void>("reveal_in_explorer", { path }),
   lyrics: (id: number) => invoke<string | null>("track_lyrics", { id }),
+  saveLyrics: (id: number, lines: NewLyricLine[], writeTag: boolean, header: string[]) =>
+    invoke<SaveLyricsResult>("save_lyrics", { id, lines, writeTag, header }),
+  searchLyrics: (title: string, artist: string, album: string, durationMs: number) =>
+    invoke<LyricsCandidate[]>("search_lyrics", { title, artist, album, durationMs }),
+  neteaseLyrics: (id: number) => invoke<string>("netease_lyrics", { id }),
 
   state: () => invoke<PlayerSnapshot>("player_state"),
   playQueue: (ids: number[], start: number) => invoke<void>("play_queue", { ids, start }),
