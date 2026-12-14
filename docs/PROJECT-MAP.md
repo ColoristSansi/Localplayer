@@ -1,0 +1,304 @@
+# Localplayer 项目地图
+
+本文件只做导航：帮你（或 AI）在改动前快速定位「改哪里、看哪个文件、数据怎么流」。
+术语以 `GLOSSARY.md` 为准，架构决策以 `docs/adr/` 为准，这里不复制它们的内容。
+改动涉及文件职责、模块边界、命令表或数据流时，请在同一个改动里同步更新本文件。
+
+## 1. 一句话定位与运行命令
+
+Localplayer 是 Windows 桌面端本地音乐播放器：Tauri 2 外壳 + React 19 界面 + Rust 后端
+（Symphonia 解码 → rodio 出声、lofty 读标签、SQLite 存曲库），全程离线。
+
+| 命令 | 用途 | 备注 |
+|------|------|------|
+| `pnpm tauri dev` | 启动开发模式（Vite 1420 + Rust debug） | 首次编译较慢；窗口无边框 |
+| `pnpm build` | 前端类型检查 + 生产构建（`tsc --noEmit && vite build`） | 不启动应用，只验证前端 |
+| `cd src-tauri && cargo check` | 快速检查 Rust 编译 | 不产出二进制 |
+| `node scripts/drive.mjs eval "<js表达式>"` | 在运行中的应用里执行 JS 并打印结果 | 需 WebView2 远程调试端口 9222（启动方式仓库内未记录，见 §10 未确认项） |
+| `node scripts/drive.mjs shot <输出png>` | 截取应用窗口截图 | 同上 |
+| `node scripts/drive.mjs key <键>` / `combo <组合>` / `move x,y` | 发送按键 / 组合键（如 `Control+=`）/ 鼠标移动 | 同上 |
+| `powershell -File scripts/make-samples.ps1` | 生成 `sample-music/` 示例音频（FLAC/MP3/M4A/OGG/WAV + 损坏文件） | 依赖本机 ffmpeg 路径（脚本内硬编码） |
+| `node scripts/build-icon-gallery.mjs` | 生成 lucide 图标画廊 `shots/icon-gallery.html` | 辅助脚本，与运行无关 |
+
+软件数据目录为 `%APPDATA%\com.localplayer.app`（开发态由 Tauri 的 `app_data_dir` 决定）：`library.db` 是与所有业务数据相关的唯一数据库，`covers/` 存放扫描提取的内嵌封面；调试曲库问题时先看这两处。
+
+## 2. 目录树
+
+（省略 `node_modules/`、`dist/`、`src-tauri/target/`；`sample-music/` 与 `shots/` 是本地验收产物，已在 `.gitignore` 中）
+
+```
+Localplayer/
+├─ src/                       React 前端
+│  ├─ App.tsx                 视图状态机与页面组装
+│  ├─ main.tsx                React 入口
+│  ├─ index.css               Tailwind v4 + 主题令牌 + 质感样式
+│  ├─ components/             业务组件
+│  │  ├─ top-bar.tsx
+│  │  ├─ player-queue-panel.tsx
+│  │  ├─ views.tsx
+│  │  ├─ track-list.tsx
+│  │  ├─ playlist-dialogs.tsx
+│  │  ├─ settings-dialog.tsx
+│  │  ├─ cover.tsx
+│  │  ├─ brand-cover.tsx
+│  │  ├─ transport-icons.tsx
+│  │  └─ ui/                  shadcn/ui 基础组件
+│  ├─ hooks/                  状态与副作用
+│  │  ├─ use-library.ts
+│  │  ├─ use-player.ts
+│  │  ├─ use-playlists.ts
+│  │  ├─ use-color-theme.ts
+│  │  ├─ use-texture.ts
+│  │  └─ use-zoom.ts
+│  └─ lib/                    API 封装与纯函数
+│     ├─ api.ts
+│     ├─ library.ts
+│     ├─ color.ts
+│     ├─ format.ts
+│     └─ utils.ts
+├─ src-tauri/
+│  ├─ src/
+│  │  ├─ main.rs              进程入口
+│  │  ├─ lib.rs               Tauri 命令层与应用装配
+│  │  ├─ player.rs            播放引擎与 SMTC
+│  │  ├─ db.rs                SQLite 存储
+│  │  └─ scan.rs              扫描与标签/封面提取
+│  ├─ Cargo.toml
+│  ├─ build.rs               Tauri 构建脚本
+│  ├─ capabilities/default.json  Tauri 2 权限清单（窗口控制、缩放、目录对话框）
+│  ├─ tauri.conf.json         窗口、打包、asset 协议
+│  └─ icons/
+├─ index.html                前端入口页
+├─ scripts/                   drive.mjs / make-samples.ps1 / build-icon-gallery.mjs
+├─ docs/
+│  ├─ PROJECT-MAP.md          本文件
+│  ├─ adr/                    架构决策记录
+│  ├─ agents/                 给 agent 的项目约定
+│  └─ screenshots/            README 截图
+├─ GLOSSARY.md                领域术语
+├─ README.md
+├─ package.json / vite.config.ts / tsconfig.json / components.json
+```
+
+## 3. 前端文件职责
+
+| 文件 | 职责 |
+|------|------|
+| `src/App.tsx` | 视图状态机（`View` 联合类型）、导航历史、搜索、文件夹选择、右下角悬浮播放组、启动初始化（`initAppInfo()`，失败显示「初始化失败」）；把 hooks 与视图组件拼成界面 |
+| `src/main.tsx` | React 挂载；`next-themes` 的 `ThemeProvider`（默认深色）、`TooltipProvider`、sonner `Toaster` |
+| `src/index.css` | Tailwind v4 引入；九套静态配色令牌（`:root`/`.dark` 为经典灰阶，另有 8 套 `[data-theme=...]`）；第十套「自定义」由 `lib/color.ts` 运行时生成并注入 `<style>`；颗粒、光晕、磨砂变量与动画 |
+| `src/components/top-bar.tsx` | 顶栏：五个导航项、折叠搜索框、扫描进度、设置按钮、窗口最小化/最大化/关闭、空白区拖拽窗口 |
+| `src/components/player-queue-panel.tsx` | 左列播放控制台：大封面（光晕 + `BrandCover` 回退）、进度条、传输控制（随机/循环/上一首/下一首）、播放队列列表；列宽与播放区占比可拖拽并记忆 |
+| `src/components/views.tsx` | 全部内容视图：全部音乐、专辑网格与详情、艺术家网格与详情、流派网格与详情、播放列表列表与详情、搜索结果、空曲库引导；定义 `ViewActions` 动作契约 |
+| `src/components/track-list.tsx` | 通用曲目行列表：多选（Ctrl/Shift）、右键菜单（播放、加入播放队列、加入播放列表、资源管理器定位）、播放列表内拖拽排序、当前曲目自动滚入视区 |
+| `src/components/playlist-dialogs.tsx` | `NewPlaylistDialog`（新建播放列表）与 `AddTracksDialog`（搜索并多选添加曲目，已存在项置灰） |
+| `src/components/settings-dialog.tsx` | 设置对话框：主题模式、质感三项、界面缩放、音量、音乐文件夹管理（添加/移除/重扫）、关于；嵌套「高级配色」子对话框（深浅两套色板 + 界面示意） |
+| `src/components/cover.tsx` | 封面缩略图；封面缺失或加载失败时回退 `BrandCover` |
+| `src/components/brand-cover.tsx` | 无封面占位：按名称取色相的渐变 + 黑胶同心环 + LOCALPLAYER 字标 |
+| `src/components/transport-icons.tsx` | 自绘锐角播放控制图标（播放/暂停/跳转/随机/循环/音量），替代 lucide 圆头风格 |
+| `src/components/ui/` | shadcn/ui 基础组件（Button、Dialog、ContextMenu、Select、Slider、Tabs 等），只放通用样式，不含业务逻辑，不逐个展开 |
+| `src/hooks/use-library.ts` | 读取曲目与音乐文件夹；订阅 `scan:progress` / `scan:done` / `library:changed`；另有 1s 轮询 `is_scanning` 兜底启动期错过的事件 |
+| `src/hooks/use-player.ts` | 每 300ms 轮询 `player_state` 得到播放快照，并把所有播放命令封装成方法 |
+| `src/hooks/use-playlists.ts` | 播放列表摘要（名称、曲目数、封面）读取与刷新 |
+| `src/hooks/use-color-theme.ts` | 配色方案注册表 `COLOR_THEMES`；自定义配色的生成/逐项覆盖/重置；写入 `html[data-theme]` 与 `localStorage` |
+| `src/hooks/use-texture.ts` | 质感三项（噪点颗粒/封面光晕/磨砂玻璃）各四档，写入 CSS 变量 `--grain-opacity`、`--glow-opacity`、`--glass-blur` 与 `html[data-glass]` |
+| `src/hooks/use-zoom.ts` | 界面缩放档位（80%–150%），调用 `webview.setZoom`，支持 Ctrl `+`/`-`/`0` |
+| `src/lib/api.ts` | 所有 Tauri 命令的类型化封装、前端类型定义、`coverSrc`（封面文件名 → asset URL） |
+| `src/lib/library.ts` | 专辑/艺术家/流派分组与全局搜索（纯前端派生，不落库） |
+| `src/lib/color.ts` | 自定义配色推导：主色 → 深浅两套令牌、令牌清单 `TOKEN_KEYS`、CSS 变量文本生成 |
+| `src/lib/format.ts` | 毫秒 → `m:ss` |
+| `src/lib/utils.ts` | 重导出 `cn` |
+
+### 3.1 视图 → 入口对照
+
+| 视图 | 进入方式 | 组件（`views.tsx`） | 数据来源 |
+|------|----------|---------------------|----------|
+| 全部音乐 | 顶栏「全部音乐」 | `TracksView` | `App` 传入 `tracks` |
+| 搜索 | 顶栏搜索框有内容 | `SearchView` | `searchAll(tracks, query)` |
+| 专辑 | 顶栏「专辑」 | `AlbumsView` | `groupAlbums(tracks)` |
+| 专辑详情 | 点专辑卡片 | `AlbumDetailView` | `albums.find(key)` |
+| 艺术家 | 顶栏「艺术家」 | `ArtistsView` | `groupArtists(tracks)` |
+| 艺术家详情 | 点艺术家 | `ArtistDetailView` | `artists.find(name)` + `artistAlbums` |
+| 流派 | 顶栏「流派」 | `GenresView` | `groupGenres(tracks)` |
+| 流派详情 | 点流派 | `GenreDetailView` | `genres.find(name)` |
+| 播放列表 | 顶栏「播放列表」 | `PlaylistsView` | `use-playlists.ts` 的摘要 |
+| 播放列表详情 | 双击播放列表行 | `PlaylistDetailView` | `api.playlistTracks` |
+| 空曲库引导 | 曲目为 0 | `LibraryEmpty` | `folders`、`scanning` |
+| 启动加载态 | `initAppInfo()` 未完成或失败 | `App.tsx` 内联（非 `views.tsx`） | `booted`、`bootError` |
+| 设置 | 顶栏齿轮按钮 | `SettingsDialog`（对话框，非视图） | 各 hook + `AppInfo` |
+| 播放与队列 | 常驻左列 | `PlayerQueuePanel`（非视图） | `use-player.ts` 快照 |
+
+## 4. Rust 后端职责
+
+| 文件 | 职责 |
+|------|------|
+| `src-tauri/src/main.rs` | 进程入口，调用 `localplayer_lib::run()`；release 下隐藏控制台窗口 |
+| `src-tauri/src/lib.rs` | 应用装配与命令层：`AppState`（db 路径、封面目录、播放引擎、扫描标志）、全部 `#[tauri::command]`、扫描线程调度与事件发射、启动流程（建目录 → 初始化 DB → `engine.restore()` / `init_audio()` / `init_smtc()` → 250ms tick 线程 → 1.2s 后触发一次扫描） |
+| `src-tauri/src/player.rs` | 播放引擎：播放状态机（队列、顺序、索引、循环、随机、音量、进度）、rodio 解码与出声、自动切歌、SMTC 系统媒体控制、会话持久化与恢复 |
+| `src-tauri/src/db.rs` | SQLite：建表、曲目/音乐文件夹/播放列表 CRUD、`kv` 读写、WAL 模式 |
+| `src-tauri/src/scan.rs` | 扫描：遍历音乐文件夹、扩展名白名单、lofty 读标签与内嵌封面、封面落盘、GBK 乱码修复、时长探测、增量比对与失效清理、进度回调 |
+
+职责边界：
+- 解码与出声只在 `player.rs`；前端不碰音频。
+- SQLite 访问只在 `db.rs`；`scan.rs` 与 `player.rs` 都经它写库。
+- 扫描的遍历/解析逻辑在 `scan.rs`，扫描的线程、防重入与事件在 `lib.rs`。
+- 命令注册、参数转换与跨模块编排在 `lib.rs`，不放业务状态。
+
+## 5. 前端 ↔ Rust 边界
+
+### 5.1 Tauri 命令表（共 30 条）
+
+命令名以 `lib.rs` 的 `generate_handler!` 为准，与 `api.ts` 一一对应；Rust 处理函数与命令同名。
+
+| 命令 | `api.ts` 封装 | 用途 |
+|------|---------------|------|
+| `list_tracks` | `api.listTracks` | 读取全部曲目（按艺术家→专辑→碟号→音轨号→标题排序） |
+| `get_app_info` | `initAppInfo` | 版本号、数据目录、封面目录；同时初始化 `coverSrc` 的封面根目录 |
+| `list_folders` | `api.listFolders` | 音乐文件夹列表 |
+| `add_folder` | `api.addFolder` | 校验目录存在后入库，并触发扫描 |
+| `remove_folder` | `api.removeFolder` | 删除音乐文件夹及其下曲目，发 `library:changed` |
+| `rescan` | `api.rescan` | 触发一次扫描（按 mtime+size 增量比对，非重建） |
+| `is_scanning` | `api.isScanning` | 扫描中标志，供前端轮询兜底 |
+| `reveal_in_explorer` | `api.reveal` | 在资源管理器中定位曲目文件 |
+| `player_state` | `api.state` | 播放快照：队列、当前曲目、进度、音量、循环、随机 |
+| `play_queue` | `api.playQueue` | 以给定 ids 整体替换播放队列，从 `start` 开始播放 |
+| `play_shuffled` | `api.playShuffled` | 打乱顺序后整体替换队列并播放 |
+| `enqueue` | `api.enqueue` | 把曲目追加到播放队列末尾 |
+| `toggle_play` | `api.toggle` | 播放/暂停切换 |
+| `next_track` | `api.next` | 下一首（按播放顺序） |
+| `prev_track` | `api.prev` | 上一首；已播放超过 3 秒时先回到本曲开头 |
+| `seek` | `api.seek` | 跳转到指定毫秒 |
+| `set_volume` | `api.setVolume` | 设置音量（0–1） |
+| `set_repeat` | `api.setRepeat` | 循环模式：`off` / `all` / `one` |
+| `set_shuffle` | `api.setShuffle` | 开关随机并重排播放顺序 |
+| `queue_remove` | `api.queueRemove` | 从播放队列移除指定索引 |
+| `queue_jump` | `api.queueJump` | 跳转到队列中指定索引并播放 |
+| `queue_clear` | `api.queueClear` | 清空播放队列 |
+| `list_playlists` | `api.listPlaylists` | 播放列表摘要：名称、可见曲目数、首个封面 |
+| `playlist_tracks` | `api.playlistTracks` | 播放列表条目（与曲库按路径联表，仅返回可见条目） |
+| `create_playlist` | `api.createPlaylist` | 新建播放列表，可同时加入一批曲目 |
+| `rename_playlist` | `api.renamePlaylist` | 重命名播放列表 |
+| `delete_playlist` | `api.deletePlaylist` | 删除播放列表及其条目 |
+| `playlist_add` | `api.playlistAdd` | 追加曲目，返回 `{ added, skipped }`（同列表内按路径去重） |
+| `playlist_remove_entries` | `api.playlistRemove` | 按条目 id 移除条目 |
+| `playlist_reorder` | `api.playlistReorder` | 按传入条目 id 顺序重写 `position` |
+
+参数命名：前端用 camelCase（如 `playlistId`、`entryIds`），Tauri 自动映射到 Rust 的 snake_case 参数（`playlist_id`、`entry_ids`）；命令名本身两侧必须逐字一致。
+
+### 5.2 事件（Rust → 前端）
+
+| 事件 | 载荷 | 发射处 | 前端处理 |
+|------|------|--------|----------|
+| `scan:progress` | `{ scanned, total }` | `lib.rs` 的 `run_scan`，每 50 个文件一次 | `use-library.ts` 显示顶栏/设置页进度 |
+| `scan:done` | `ScanSummary`（`added/updated/removed/total/errors`）或 `{ error }` | `run_scan` 结束 | 刷新曲库并弹 toast（含解析失败数） |
+| `library:changed` | 无载荷 | `remove_folder` | 重新读取曲目与文件夹 |
+
+注意：播放状态**不走事件**，`use-player.ts` 以 300ms 轮询 `player_state`；系统媒体键由 `player.rs` 通过 souvlaki 直接接收，不经过前端。
+
+## 6. 数据模型
+
+### 6.1 SQLite 表（以 `db.rs` 的建表语句为准）
+
+| 表 | 内容 |
+|----|------|
+| `tracks` | 曲目。`path` 唯一；标签字段 `title`、`artist`、`album`、`album_artist`、`genre`；`track_no`/`disc_no` 可空；`duration_ms`；`cover` 为封面文件名（指向封面目录）；`mtime`+`size` 用于增量扫描比对；`added_at` |
+| `folders` | 音乐文件夹，`path` 唯一 |
+| `kv` | 键值表；目前只存 `session`（播放会话 JSON） |
+| `playlists` | 播放列表：`name`、`created_at` |
+| `playlist_entries` | 播放列表条目：`playlist_id`、`path`、`position`；`UNIQUE(playlist_id, path)` 保证同列表内不重复 |
+
+索引：`idx_tracks_path`、`idx_playlist_entries(playlist_id, position)`。
+
+专辑、艺术家、流派**没有独立表**：它们由前端按标签聚合（`lib/library.ts`），专辑键为「专辑艺术家 + NUL + 专辑名」。
+
+### 6.2 关键类型
+
+Rust（`db.rs` / `player.rs` / `scan.rs` / `lib.rs`）与 TS（`api.ts`）基本一一对应：
+
+| 类型 | 侧 | 含义 |
+|------|----|------|
+| `Track` | Rust + TS | 一条曲目记录（除 `mtime`/`size` 外的全部列） |
+| `PlaylistSummary` | Rust + TS | 播放列表摘要：id、名称、可见曲目数、封面 |
+| `PlaylistEntry` | Rust + TS | 条目 id（`entry_id`）+ 曲目字段（Rust 侧用 `#[serde(flatten)]`） |
+| `QueueTrack` | Rust + TS | 播放队列中的曲目快照（不含专辑艺术家、流派等） |
+| `Repeat` / `RepeatMode` | Rust + TS | 循环模式 `off` / `all` / `one` |
+| `PlayerSnapshot` | Rust + TS | `player_state` 的返回：`playing`、`position_ms`、`volume`、`repeat`、`shuffle`、`index`、`queue`、`current` |
+| `ScanSummary` | Rust + TS | 一次扫描结果：新增、更新、移除、总数、错误列表（Rust 最多收集 50 条，前端只提示错误数量） |
+| `ScanProgress` | TS | `scan:progress` 载荷 |
+| `AppInfo` | Rust（`lib.rs`）+ TS | 版本、数据目录、封面目录 |
+| `PlaylistAddResult` | Rust + TS | `playlist_add` 的返回值：加入数、跳过数 |
+
+## 7. 三条核心数据流
+
+### 7.1 扫描入库（`scan.rs` → `db.rs` → 前端刷新）
+
+1. 触发：启动 1.2 秒后自动扫描（`setup` 内直接调 `run_scan`，不置扫描标志）；`add_folder` 之后；用户点「重新扫描全部」。
+2. `add_folder` / `rescan` 走 `lib.rs::spawn_scan`，用 `AtomicBool` 防重入；启动扫描绕过该标志，所以启动扫描期间 `is_scanning` 为 false，且理论上可与一次 `add_folder` 扫描并发（已知小瑕疵，改扫描调度时留意）。
+3. `scan::scan`：读取 `folders` → 先统计总文件数 → `WalkDir` 遍历（不跟随符号链接）→ 扩展名白名单 `SUPPORTED_EXTS` → 与 `existing_meta`（path → mtime+size）比对，未变化跳过。
+4. 变化文件交给 `parse_and_store`：lofty 读标签（缺失回退文件名与「未知艺术家/专辑/流派」常量）、`fix_text` 修复 GBK 乱码、内嵌封面按内容哈希存为 `covers/<hash>.<ext>`、无法解析的文件计入 `errors` 不入库，最后 `db::upsert_track` 按 path 写入或更新。
+5. 清理：不在本次 `seen` 集合、且位于「仍然存在的音乐文件夹」下的曲目行删除；离线文件夹（路径不存在）下的曲目保留。
+6. 过程发 `scan:progress`；结束发 `scan:done`（成功为 `ScanSummary`，失败为 `{ error }`）；一个音乐文件夹都没有时直接返回，不发事件。
+7. 前端 `use-library.ts` 收到事件后 `refresh()` 重新 `list_tracks` + `list_folders`；1 秒一次的 `is_scanning` 轮询用于兜底。
+
+### 7.2 播放（`player.rs` 状态真相源 → 快照 → `use-player.ts`）
+
+1. `PlayerEngine` 的 `Inner` 是唯一真相源：队列、播放顺序 `order`、当前位置、循环、随机、音量、`playing`/`loaded`。
+2. 前端所有播放动作都是命令：`lib.rs` 的 `resolve_queue` 把 ids 经 `db::tracks_by_ids` 解析为 `QueueTrack`，再调用引擎方法。
+3. `play_queue` 先建 `order`（随机时做 Fisher–Yates 洗牌并把起始曲目提到首位），`load_track` 才打开文件、用 rodio 解码并 append 到播放器。
+4. `lib.rs` 的后台线程每 250ms 调 `engine.tick()`：把 rodio 实际播放位置写回 `position_ms`；播放器播完且 `playing` 时 `advance_auto()` 按循环/随机规则切歌（打不开的文件跳过）；每 20 个 tick（约 5 秒）把会话写入 `kv["session"]`。
+5. 前端 `use-player.ts` 每 300ms 调 `player_state` 取 `PlayerSnapshot`；`PlayerQueuePanel` 与各视图据此渲染。进度条拖动先在本地预览，松手才 `seek`。
+6. SMTC（souvlaki）在 `player.rs` 内接收系统媒体键（播放/暂停/切歌/跳转/音量），并同步曲目信息与播放状态。
+
+### 7.3 播放列表（按文件路径关联曲库，见 ADR-0008）
+
+1. 写入：`create_playlist` 先建列表再按 ids→paths 追加；`playlist_add` 用 `INSERT OR IGNORE` + 递增 `position`，返回加入/跳过数量；`playlist_remove_entries`、`playlist_reorder` 直接改条目。
+2. 读取：`playlist_tracks` 用 `playlist_entries JOIN tracks ON path = path`，文件暂时缺失的条目保留在表里但不显示、不播放；`list_playlists` 的曲目数与封面同样只统计联表命中的曲目。
+3. 前端：`use-playlists.ts` 提供摘要；`PlaylistDetailView`（在 `views.tsx`）自行加载条目，拖拽排序先乐观更新再调用 `playlist_reorder`，失败时重新加载；`AddTracksDialog`（`playlist-dialogs.tsx`）把已在列表内的曲目按路径置灰。
+4. 「播放全部 / 随机播放」整体替换播放队列（`play_queue` / `play_shuffled`），「加入队列」追加到队尾（`enqueue`）；两者都不改写播放列表内容。
+
+## 8. 状态与持久化
+
+| 状态 | 存放位置 | 重启后 |
+|------|----------|--------|
+| 曲目、音乐文件夹 | SQLite `tracks` / `folders` | 保留；启动增量扫描对齐磁盘 |
+| 播放列表与条目 | SQLite `playlists` / `playlist_entries` | 保留 |
+| 播放队列、当前曲目、进度、循环、随机、音量 | SQLite `kv["session"]` | `restore()` 恢复队列、当前曲目、进度、模式与音量；恢复后为暂停态（`playing=false`、`loaded=false`），点播放才真正加载文件 |
+| 主题模式（深/浅/跟随系统） | `localStorage`（`next-themes` 的 `theme` 键） | 保留 |
+| 配色方案 / 自定义配色 | `localStorage`：`localplayer.colorTheme`、`localplayer.customTheme` | 保留 |
+| 质感三项 | `localStorage`：`localplayer.texture` | 保留 |
+| 界面缩放 | `localStorage`：`localplayer.zoom` | 保留 |
+| 左列宽度、播放区占比 | `localStorage`：`localplayer.queueWidth`、`localplayer.playerPct` | 保留 |
+| 当前视图、导航历史、搜索词、选中行、对话框开关 | 前端组件 `useState` | 不保留（回到「全部音乐」） |
+
+## 9. 常见改动入口
+
+| 想改什么 | 先看 | 通常要连带改 |
+|----------|------|--------------|
+| 加一个视图 | `App.tsx` 的 `View` 联合类型、`navKindOf`、`content` 分支；`top-bar.tsx` 的 `items` 与 `NavKind`；`views.tsx` 新组件；`lib/library.ts` 分组 | `ViewActions` 动作契约、`App` 传给视图的 props |
+| 改播放逻辑（切歌/循环/随机/音量） | `player.rs`（状态机与 `advance_auto`）、`lib.rs` 命令层 | `use-player.ts`、`player-queue-panel.tsx`、`api.ts` 类型 |
+| 改设置项 | `settings-dialog.tsx` + 对应 hook 的 `localStorage` 键 | `App.tsx` 的传参与状态 |
+| 改主题模式（深/浅/跟随系统） | `settings-dialog.tsx` 的 `themeOptions`、`main.tsx` 的 `ThemeProvider` | `index.css` 的 `.dark` 与 `[data-theme]` 规则 |
+| 改右下角悬浮播放组 | `App.tsx` 的 `floatingTracks`、`fabOpen` 与 JSX 末尾按钮组 | 搜索/曲目视图的 `onPlay`/`playShuffled` |
+| 改配色与质感 | `index.css` 令牌、`lib/color.ts` 推导、`use-color-theme.ts`、`use-texture.ts`、`settings-dialog.tsx` 高级配色 | `COLOR_THEMES` 注册表、`[data-theme]` 样式块 |
+| 改右键菜单 | `track-list.tsx` 的 `ContextMenu`；播放列表行的菜单在 `views.tsx` 的 `PlaylistsView` | `api.playlist*` 与 `ViewActions` |
+| 改扫描规则（格式、标签、封面、清理） | `scan.rs`（`SUPPORTED_EXTS`、`parse_and_store`、`extract_cover`、`fix_text`、失效清理）、`db.rs` | `scan:done` 的 toast 文案 |
+| 加/改 Tauri 命令 | `lib.rs` 的 `#[tauri::command]` 与 `generate_handler!` | `api.ts` 封装与类型、调用它的 hook/组件 |
+| 改曲目列表列、多选、排序拖动 | `track-list.tsx`（`cols`、`rowClick`、拖拽处理） | `views.tsx` 传入的 `showArtist/showAlbum/showGenre`、`onReorder` |
+| 改顶栏、窗口按钮、拖拽区 | `top-bar.tsx`、`tauri.conf.json`（无边框窗口）、`src-tauri/capabilities/default.json`（窗口/缩放/对话框权限） | 左列全高布局（ADR-0007） |
+| 改播放列表结构 | `db.rs` 的 `playlist_*`、`lib.rs` 命令、`views.tsx` 的 `PlaylistDetailView`、`playlist-dialogs.tsx` | ADR-0008 的路径关联约定 |
+| 改启动流程、数据目录、SMTC 初始化 | `lib.rs` 的 `run()` / `setup`、`player.rs` 的 `init_smtc` | `tauri.conf.json` 的 asset 协议 scope |
+
+## 10. 术语与决策
+
+- 术语：以仓库根 `GLOSSARY.md` 为准（曲目、曲库、专辑、艺术家、流派、内嵌封面、播放队列、播放列表、音乐文件夹、扫描、配色方案、强调色、自定义配色、质感）。
+- 决策：见 `docs/adr/`。
+  - 0001 桌面壳采用 Tauri 2
+  - 0002 音频解码与出声都在 Rust 端
+  - 0003 曲库持久化用 SQLite（rusqlite），元数据用 lofty
+  - 0004 v1 范围边界
+  - 0007 左列全高、搜索折叠、自适应封面与可调播放区
+  - 0008 播放列表按文件路径关联曲库
+
+未确认项：`scripts/drive.mjs` 连接 `127.0.0.1:9222` 的 WebView2 远程调试端口，但仓库内没有说明如何以该端口启动应用（通常需要设置 WebView2 的附加浏览器参数），如要长期使用建议补一条启动命令。
+
+维护约定：改动触及文件职责、模块边界、Tauri 命令/事件或数据流时，在同一会话内更新本文件；发现本文件与代码不一致时以代码为准并修正本文件。
