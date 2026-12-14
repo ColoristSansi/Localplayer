@@ -20,7 +20,8 @@
         "minHeight": 600,
         "decorations": false,
         "center": true,
-        "zoomHotkeysEnabled": false
+        "zoomHotkeysEnabled": false,
+        "dragDropEnabled": false
       }
     ],
     "security": {

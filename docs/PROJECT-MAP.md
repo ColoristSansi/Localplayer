@@ -84,14 +84,14 @@ Localplayer/
 
 | 文件 | 职责 |
 |------|------|
-| `src/App.tsx` | 视图状态机（`View` 联合类型）、导航历史、搜索、文件夹选择、右下角悬浮播放组、启动初始化（`initAppInfo()`，失败显示「初始化失败」）；把 hooks 与视图组件拼成界面 |
+| `src/App.tsx` | 视图状态机（`View` 联合类型）、导航历史、搜索、文件夹选择、右下角悬浮播放组、启动初始化（`initAppInfo()`，失败显示「初始化失败」）；把 hooks 与视图组件拼成界面；监听曲目拖拽并在左侧浮出播放列表投放面板 |
 | `src/main.tsx` | React 挂载；`next-themes` 的 `ThemeProvider`（默认深色）、`TooltipProvider`、sonner `Toaster` |
 | `src/index.css` | Tailwind v4 引入；九套静态配色令牌（`:root`/`.dark` 为经典灰阶，另有 8 套 `[data-theme=...]`）；第十套「自定义」由 `lib/color.ts` 运行时生成并注入 `<style>`；颗粒、光晕、磨砂变量与动画 |
 | `src/components/top-bar.tsx` | 顶栏：五个导航项、折叠搜索框、扫描进度、设置按钮、窗口最小化/最大化/关闭、空白区拖拽窗口 |
 | `src/components/player-queue-panel.tsx` | 左列播放控制台：大封面（光晕 + `BrandCover` 回退）、进度条、传输控制（随机/循环/上一首/下一首）、播放队列列表；列宽与播放区占比可拖拽并记忆 |
-| `src/components/views.tsx` | 全部内容视图：全部音乐、专辑网格与详情、艺术家网格与详情、流派网格与详情、播放列表列表与详情、搜索结果、空曲库引导；定义 `ViewActions` 动作契约 |
-| `src/components/track-list.tsx` | 通用曲目行列表：多选（Ctrl/Shift）、右键菜单（播放、加入播放队列、加入播放列表、资源管理器定位）、播放列表内拖拽排序、当前曲目自动滚入视区 |
-| `src/components/playlist-dialogs.tsx` | `NewPlaylistDialog`（新建播放列表）与 `AddTracksDialog`（搜索并多选添加曲目，已存在项置灰） |
+| `src/components/views.tsx` | 全部内容视图：全部音乐、专辑网格与详情、艺术家网格与详情、流派网格与详情、播放列表列表与详情、搜索结果、空曲库引导；定义 `ViewActions` 动作契约；播放列表详情含过滤、时长汇总、批量移除/复制/移动；`PlaylistDropOverlay` 在拖拽时浮出可投放的播放列表 |
+| `src/components/track-list.tsx` | 通用曲目行列表：多选（Ctrl/Shift）、右键菜单（播放、加入播放队列、加入播放列表、资源管理器定位）、播放列表内拖拽排序、跨列表拖拽载荷（`TRACK_DRAG_MIME`）、选中变化回调、当前曲目自动滚入视区 |
+| `src/components/playlist-dialogs.tsx` | `NewPlaylistDialog`（新建播放列表）、`AddTracksDialog`（搜索并多选添加曲目，已存在项置灰）、`CopyMoveDialog`（复制/移动到其他播放列表）、`DeletePlaylistDialog`（删除确认） |
 | `src/components/settings-dialog.tsx` | 设置对话框：主题模式、质感三项、界面缩放、音量、音乐文件夹管理（添加/移除/重扫）、关于；嵌套「高级配色」子对话框（深浅两套色板 + 界面示意） |
 | `src/components/cover.tsx` | 封面缩略图；封面缺失或加载失败时回退 `BrandCover` |
 | `src/components/brand-cover.tsx` | 无封面占位：按名称取色相的渐变 + 黑胶同心环 + LOCALPLAYER 字标 |
@@ -146,7 +146,7 @@ Localplayer/
 
 ## 5. 前端 ↔ Rust 边界
 
-### 5.1 Tauri 命令表（共 30 条）
+### 5.1 Tauri 命令表（共 32 条）
 
 命令名以 `lib.rs` 的 `generate_handler!` 为准，与 `api.ts` 一一对应；Rust 处理函数与命令同名。
 
@@ -178,8 +178,10 @@ Localplayer/
 | `playlist_tracks` | `api.playlistTracks` | 播放列表条目（与曲库按路径联表，仅返回可见条目） |
 | `create_playlist` | `api.createPlaylist` | 新建播放列表，可同时加入一批曲目 |
 | `rename_playlist` | `api.renamePlaylist` | 重命名播放列表 |
-| `delete_playlist` | `api.deletePlaylist` | 删除播放列表及其条目 |
+| `delete_playlist` | `api.deletePlaylist` | 删除播放列表及其条目，返回 `{ name, paths }` 快照供撤销 |
+| `restore_playlist` | `api.restorePlaylist` | 按快照恢复播放列表（名称、条目顺序、缺失文件的条目），返回新 id |
 | `playlist_add` | `api.playlistAdd` | 追加曲目，返回 `{ added, skipped }`（同列表内按路径去重） |
+| `playlist_move` | `api.playlistMove` | 事务内先加入目标（按路径去重）再按条目 id 从源列表移除，返回 `{ added, skipped }` |
 | `playlist_remove_entries` | `api.playlistRemove` | 按条目 id 移除条目 |
 | `playlist_reorder` | `api.playlistReorder` | 按传入条目 id 顺序重写 `position` |
 
@@ -226,7 +228,8 @@ Rust（`db.rs` / `player.rs` / `scan.rs` / `lib.rs`）与 TS（`api.ts`）基本
 | `ScanSummary` | Rust + TS | 一次扫描结果：新增、更新、移除、总数、错误列表（Rust 最多收集 50 条，前端只提示错误数量） |
 | `ScanProgress` | TS | `scan:progress` 载荷 |
 | `AppInfo` | Rust（`lib.rs`）+ TS | 版本、数据目录、封面目录 |
-| `PlaylistAddResult` | Rust + TS | `playlist_add` 的返回值：加入数、跳过数 |
+| `PlaylistAddResult` | Rust + TS | `playlist_add` / `playlist_move` 的返回值：加入数、跳过数 |
+| `PlaylistSnapshot` | Rust + TS | `delete_playlist` 返回的快照：名称 + 按 `position` 排序的全部路径，供 `restore_playlist` 撤销 |
 
 ## 7. 三条核心数据流
 
@@ -251,10 +254,12 @@ Rust（`db.rs` / `player.rs` / `scan.rs` / `lib.rs`）与 TS（`api.ts`）基本
 
 ### 7.3 播放列表（按文件路径关联曲库，见 ADR-0008）
 
-1. 写入：`create_playlist` 先建列表再按 ids→paths 追加；`playlist_add` 用 `INSERT OR IGNORE` + 递增 `position`，返回加入/跳过数量；`playlist_remove_entries`、`playlist_reorder` 直接改条目。
+1. 写入：`create_playlist` 先建列表再按 ids→paths 追加；`playlist_add` 用 `INSERT OR IGNORE` + 递增 `position`，返回加入/跳过数量；`playlist_remove_entries`、`playlist_reorder` 直接改条目；`playlist_move` 在事务内先加入目标再从源列表移除，失败整体回滚。
 2. 读取：`playlist_tracks` 用 `playlist_entries JOIN tracks ON path = path`，文件暂时缺失的条目保留在表里但不显示、不播放；`list_playlists` 的曲目数与封面同样只统计联表命中的曲目。
-3. 前端：`use-playlists.ts` 提供摘要；`PlaylistDetailView`（在 `views.tsx`）自行加载条目，拖拽排序先乐观更新再调用 `playlist_reorder`，失败时重新加载；`AddTracksDialog`（`playlist-dialogs.tsx`）把已在列表内的曲目按路径置灰。
-4. 「播放全部 / 随机播放」整体替换播放队列（`play_queue` / `play_shuffled`），「加入队列」追加到队尾（`enqueue`）；两者都不改写播放列表内容。
+3. 前端：`use-playlists.ts` 提供摘要；`PlaylistDetailView`（在 `views.tsx`）自行加载条目，支持按标题/艺术家/专辑/流派/路径即时过滤、总时长与选中数汇总（过滤时禁用拖拽排序），拖拽排序先乐观更新再调用 `playlist_reorder`，失败时重新加载；`AddTracksDialog`（`playlist-dialogs.tsx`）把已在列表内的曲目按路径置灰。
+4. 「播放全部 / 随机播放」整体替换播放队列（`play_queue` / `play_shuffled`），「加入队列」追加到队尾（`enqueue`）；两者都不改写播放列表内容；播放列表详情在过滤状态下只作用于当前可见条目。
+5. 批量操作：详情页多选后，`CopyMoveDialog` 复制走 `playlist_add`（曲目 id，按路径去重），移动走 `playlist_move`（条目 id，事务内加入+移除）；拖拽任意曲目列表中的曲目时，`App` 在左侧浮出 `PlaylistDropOverlay`，放下即按曲目 id 走 `playlist_add`。
+6. 删除与撤销：`delete_playlist` 在事务内读出名称与全部路径（含缺失文件的条目）后删除；toast 的「撤销」调用 `restore_playlist` 按快照重建（恢复为新 id）。前端只保留最近一次删除的快照，连续删除时以最后一次为准。
 
 ## 8. 状态与持久化
 
@@ -284,7 +289,7 @@ Rust（`db.rs` / `player.rs` / `scan.rs` / `lib.rs`）与 TS（`api.ts`）基本
 | 改扫描规则（格式、标签、封面、清理） | `scan.rs`（`SUPPORTED_EXTS`、`parse_and_store`、`extract_cover`、`fix_text`、失效清理）、`db.rs` | `scan:done` 的 toast 文案 |
 | 加/改 Tauri 命令 | `lib.rs` 的 `#[tauri::command]` 与 `generate_handler!` | `api.ts` 封装与类型、调用它的 hook/组件 |
 | 改曲目列表列、多选、排序拖动 | `track-list.tsx`（`cols`、`rowClick`、拖拽处理） | `views.tsx` 传入的 `showArtist/showAlbum/showGenre`、`onReorder` |
-| 改顶栏、窗口按钮、拖拽区 | `top-bar.tsx`、`tauri.conf.json`（无边框窗口）、`src-tauri/capabilities/default.json`（窗口/缩放/对话框权限） | 左列全高布局（ADR-0007） |
+| 改顶栏、窗口按钮、拖拽区 | `top-bar.tsx`、`tauri.conf.json`（无边框窗口；HTML5 拖拽依赖 `dragDropEnabled: false`）、`src-tauri/capabilities/default.json`（窗口/缩放/对话框权限） | 左列全高布局（ADR-0007） |
 | 改播放列表结构 | `db.rs` 的 `playlist_*`、`lib.rs` 命令、`views.tsx` 的 `PlaylistDetailView`、`playlist-dialogs.tsx` | ADR-0008 的路径关联约定 |
 | 改启动流程、数据目录、SMTC 初始化 | `lib.rs` 的 `run()` / `setup`、`player.rs` 的 `init_smtc` | `tauri.conf.json` 的 asset 协议 scope |
 

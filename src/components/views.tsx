@@ -1,6 +1,10 @@
 import { Cover } from "@/components/cover";
-import { AddTracksDialog } from "@/components/playlist-dialogs";
-import { TrackList } from "@/components/track-list";
+import {
+  CopyMoveDialog,
+  DeletePlaylistDialog,
+  AddTracksDialog,
+} from "@/components/playlist-dialogs";
+import { TRACK_DRAG_MIME, TrackList } from "@/components/track-list";
 import { Button } from "@/components/ui/button";
 import {
   ContextMenu,
@@ -17,9 +21,13 @@ import {
   type ArtistGroup,
   type GenreGroup,
 } from "@/lib/library";
+import { formatDuration } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import {
   ArrowLeft,
+  Copy,
   Disc3,
+  FolderInput,
   FolderPlus,
   ListPlus,
   Loader2,
@@ -27,6 +35,7 @@ import {
   Plus,
   Shuffle,
   Tag,
+  Trash2,
   UserRound,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -38,6 +47,7 @@ export interface ViewActions {
   enqueue: (tracks: Track[]) => void;
   playlists: PlaylistSummary[];
   addToPlaylist: (playlistId: number | null, tracks: Track[]) => void;
+  addIdsToPlaylist: (playlistId: number, ids: number[]) => void;
   refreshPlaylists: () => void;
   openPlaylist: (id: number) => void;
   openAlbum: (key: string) => void;
@@ -55,6 +65,10 @@ interface ListProps {
 
 const GRID =
   "grid grid-cols-3 gap-3 sm:grid-cols-4 md:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8";
+
+// 只保留最近一次删除的快照：连续删除时以最后一次为准（跨页面重进同样生效）
+let lastDeleteToken: object | null = null;
+let lastDeleteToastId: string | number | undefined;
 
 function BackButton({ actions }: { actions: ViewActions }) {
   if (!actions.canGoBack) return null;
@@ -410,6 +424,7 @@ export function PlaylistsView({ actions }: { actions: ViewActions }) {
   const [name, setName] = useState("");
   const [editing, setEditing] = useState<number | null>(null);
   const [editName, setEditName] = useState("");
+  const [deleting, setDeleting] = useState<PlaylistSummary | null>(null);
   const cancelRef = useRef(false);
 
   const commitCreate = () => {
@@ -433,13 +448,35 @@ export function PlaylistsView({ actions }: { actions: ViewActions }) {
       .catch((e) => toast.error(`重命名失败：${e}`));
   };
 
-  const removePlaylist = (p: PlaylistSummary) => {
-    if (!window.confirm(`删除播放列表「${p.name}」？`)) return;
+  const confirmDelete = () => {
+    const p = deleting;
+    if (!p) return;
+    setDeleting(null);
     api
       .deletePlaylist(p.id)
-      .then(() => {
-        toast.success(`已删除「${p.name}」`);
+      .then((snapshot) => {
         refreshPlaylists();
+        const token = {};
+        lastDeleteToken = token;
+        // 连续删除时让旧的「撤销」入口消失，避免点了没反应
+        if (lastDeleteToastId !== undefined) toast.dismiss(lastDeleteToastId);
+        lastDeleteToastId = toast.success(`已删除「${snapshot.name}」`, {
+          action: {
+            label: "撤销",
+            onClick: () => {
+              if (lastDeleteToken !== token) return;
+              lastDeleteToken = null;
+              lastDeleteToastId = undefined;
+              api
+                .restorePlaylist(snapshot.name, snapshot.paths)
+                .then(() => {
+                  refreshPlaylists();
+                  toast.success(`已恢复「${snapshot.name}」`);
+                })
+                .catch((e) => toast.error(`恢复失败：${e}`));
+            },
+          },
+        });
       })
       .catch((e) => toast.error(`删除失败：${e}`));
   };
@@ -552,12 +589,20 @@ export function PlaylistsView({ actions }: { actions: ViewActions }) {
                 >
                   重命名
                 </ContextMenuItem>
-                <ContextMenuItem onClick={() => removePlaylist(p)}>删除</ContextMenuItem>
+                <ContextMenuItem onClick={() => setDeleting(p)}>删除</ContextMenuItem>
               </ContextMenuContent>
             </ContextMenu>
           ))}
         </div>
       )}
+      <DeletePlaylistDialog
+        open={deleting !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleting(null);
+        }}
+        playlist={deleting}
+        onConfirm={confirmDelete}
+      />
     </div>
   );
 }
@@ -571,6 +616,10 @@ export function PlaylistDetailView({
 }: ListProps & { playlist: PlaylistSummary; libraryTracks: Track[] }) {
   const [entries, setEntries] = useState<PlaylistEntry[] | null>(null);
   const [addOpen, setAddOpen] = useState(false);
+  const [filter, setFilter] = useState("");
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<number>>(new Set());
+  const [selectionVersion, setSelectionVersion] = useState(0);
+  const [copyMove, setCopyMove] = useState<"copy" | "move" | null>(null);
 
   const load = useCallback(() => {
     api
@@ -584,6 +633,16 @@ export function PlaylistDetailView({
   const list = entries ?? [];
   const cover = list[0]?.cover ?? playlist.cover;
 
+  const q = filter.trim().toLowerCase();
+  const visible = q
+    ? list.filter((e) =>
+        [e.title, e.artist, e.album, e.genre, e.path].some((s) => s.toLowerCase().includes(q)),
+      )
+    : list;
+  const selected = visible.filter((e) => selectedIds.has(e.id));
+  const totalMs = (tracks: Track[]) => tracks.reduce((sum, t) => sum + t.duration_ms, 0);
+  const otherPlaylists = actions.playlists.filter((p) => p.id !== playlist.id);
+
   const removeTracks = (tracks: Track[]) => {
     const ids = new Set(tracks.map((t) => t.id));
     const entryIds = list.filter((e) => ids.has(e.id)).map((e) => e.entry_id);
@@ -591,6 +650,9 @@ export function PlaylistDetailView({
     api
       .playlistRemove(playlist.id, entryIds)
       .then(() => {
+        toast.success(`已移除 ${entryIds.length} 首`);
+        setSelectedIds(new Set());
+        setSelectionVersion((v) => v + 1);
         load();
         actions.refreshPlaylists();
       })
@@ -623,25 +685,68 @@ export function PlaylistDetailView({
         <div className="min-w-0">
           <div className="text-[11px] tracking-wider text-muted-foreground">播放列表</div>
           <h1 className="truncate text-2xl font-bold tracking-tight">{playlist.name}</h1>
-          <div className="mt-0.5 text-xs text-muted-foreground">{list.length} 首</div>
+          <div className="mt-0.5 text-xs text-muted-foreground">
+            {selected.length > 0
+              ? `已选 ${selected.length} 首 · ${formatDuration(totalMs(selected))}`
+              : q
+                ? `${visible.length} / ${list.length} 首 · ${formatDuration(totalMs(visible))}`
+                : `${list.length} 首 · ${formatDuration(totalMs(list))}`}
+          </div>
           <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-            <PlayButtons tracks={list} actions={actions} />
+            <PlayButtons tracks={visible} actions={actions} />
             <Button
               size="xs"
               variant="secondary"
-              disabled={!list.length}
-              onClick={() => actions.enqueue(list)}
+              disabled={!visible.length}
+              onClick={() => actions.enqueue(visible)}
             >
               <ListPlus /> 加入队列
             </Button>
             <Button size="xs" variant="secondary" onClick={() => setAddOpen(true)}>
               <Plus /> 添加曲目
             </Button>
+            <Button
+              size="xs"
+              variant="secondary"
+              disabled={!selected.length}
+              onClick={() => removeTracks(selected)}
+            >
+              <Trash2 /> 移除
+            </Button>
+            <span title={otherPlaylists.length ? undefined : "没有其他播放列表"}>
+              <Button
+                size="xs"
+                variant="secondary"
+                disabled={!selected.length || !otherPlaylists.length}
+                onClick={() => setCopyMove("copy")}
+              >
+                <Copy /> 复制到…
+              </Button>
+            </span>
+            <span title={otherPlaylists.length ? undefined : "没有其他播放列表"}>
+              <Button
+                size="xs"
+                variant="secondary"
+                disabled={!selected.length || !otherPlaylists.length}
+                onClick={() => setCopyMove("move")}
+              >
+                <FolderInput /> 移动到…
+              </Button>
+            </span>
           </div>
         </div>
       </div>
+      <div className="flex items-center gap-2">
+        <Input
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          placeholder="过滤曲目：标题、艺术家、专辑、流派、路径"
+          className="h-8 w-72 text-xs"
+        />
+        {q && <span className="text-[11px] text-muted-foreground">过滤中，拖拽排序已暂停</span>}
+      </div>
       <TrackList
-        tracks={list}
+        tracks={visible}
         currentId={currentId}
         playing={playing}
         onPlay={actions.play}
@@ -649,8 +754,10 @@ export function PlaylistDetailView({
         playlists={actions.playlists}
         onAddToPlaylist={actions.addToPlaylist}
         onRemoveFromPlaylist={removeTracks}
-        onReorder={reorder}
-        emptyText="播放列表是空的，点「添加曲目」加入曲目"
+        onReorder={q ? undefined : reorder}
+        onSelectionChange={setSelectedIds}
+        selectionVersion={selectionVersion}
+        emptyText={q ? "没有匹配的曲目" : "播放列表是空的，点「添加曲目」加入曲目"}
       />
       <AddTracksDialog
         open={addOpen}
@@ -663,6 +770,78 @@ export function PlaylistDetailView({
           actions.refreshPlaylists();
         }}
       />
+      <CopyMoveDialog
+        open={copyMove !== null}
+        onOpenChange={(open) => {
+          if (!open) setCopyMove(null);
+        }}
+        mode={copyMove ?? "copy"}
+        sourceId={playlist.id}
+        trackIds={selected.map((e) => e.id)}
+        entryIds={selected.map((e) => e.entry_id)}
+        playlists={actions.playlists}
+        onDone={() => {
+          if (copyMove === "move") {
+            setSelectedIds(new Set());
+            setSelectionVersion((v) => v + 1);
+            load();
+          }
+          actions.refreshPlaylists();
+        }}
+      />
+    </div>
+  );
+}
+
+export function PlaylistDropOverlay({
+  playlists,
+  onAdd,
+}: {
+  playlists: PlaylistSummary[];
+  onAdd: (playlistId: number, ids: number[]) => void;
+}) {
+  const [over, setOver] = useState<number | null>(null);
+
+  const drop = (e: React.DragEvent, playlistId: number) => {
+    e.preventDefault();
+    setOver(null);
+    try {
+      const ids = JSON.parse(e.dataTransfer.getData(TRACK_DRAG_MIME));
+      if (Array.isArray(ids) && ids.length) onAdd(playlistId, ids.map(Number));
+    } catch {
+      // 非曲目拖拽，忽略
+    }
+  };
+
+  return (
+    <div className="fixed top-14 left-3 z-50 w-56 rounded-lg border bg-card/95 p-1.5 shadow-xl backdrop-blur">
+      <div className="px-1.5 pb-1 text-[11px] text-muted-foreground">拖到播放列表</div>
+      <div className="max-h-64 space-y-0.5 overflow-y-auto">
+        {playlists.map((p) => (
+          <div
+            key={p.id}
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "copy";
+              setOver(p.id);
+            }}
+            onDragLeave={(e) => {
+              if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+              setOver((v) => (v === p.id ? null : v));
+            }}
+            onDrop={(e) => drop(e, p.id)}
+            className={cn(
+              "flex items-center justify-between rounded px-2 py-1.5 text-xs",
+              over === p.id
+                ? "bg-accent text-foreground ring-1 ring-brand/50"
+                : "hover:bg-accent/40",
+            )}
+          >
+            <span className="min-w-0 truncate">{p.name}</span>
+            <span className="ml-2 shrink-0 text-[11px] text-muted-foreground">{p.count} 首</span>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

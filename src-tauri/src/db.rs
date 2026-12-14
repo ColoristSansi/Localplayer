@@ -1,5 +1,5 @@
 use anyhow::Result;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, TransactionBehavior};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::Path;
@@ -61,6 +61,12 @@ pub struct PlaylistEntry {
     pub entry_id: i64,
     #[serde(flatten)]
     pub track: Track,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PlaylistSnapshot {
+    pub name: String,
+    pub paths: Vec<String>,
 }
 
 pub fn connect(db_path: &Path) -> Result<Connection> {
@@ -278,10 +284,46 @@ pub fn rename_playlist(conn: &Connection, id: i64, name: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn delete_playlist(conn: &Connection, id: i64) -> Result<()> {
-    conn.execute("DELETE FROM playlist_entries WHERE playlist_id = ?1", [id])?;
-    conn.execute("DELETE FROM playlists WHERE id = ?1", [id])?;
-    Ok(())
+/// 删除播放列表并返回快照（名称 + 按顺序的全部路径），供撤销恢复
+pub fn delete_playlist(conn: &mut Connection, id: i64) -> Result<PlaylistSnapshot> {
+    // 先读后写：用 IMMEDIATE 直接拿写锁，避免 WAL 下读快照升级写事务时 SQLITE_BUSY_SNAPSHOT
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let name: String =
+        tx.query_row("SELECT name FROM playlists WHERE id = ?1", [id], |r| r.get(0))?;
+    let paths = {
+        let mut stmt = tx.prepare(
+            "SELECT path FROM playlist_entries WHERE playlist_id = ?1 ORDER BY position, id",
+        )?;
+        let rows = stmt.query_map([id], |r| r.get::<_, String>(0))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    tx.execute("DELETE FROM playlist_entries WHERE playlist_id = ?1", [id])?;
+    tx.execute("DELETE FROM playlists WHERE id = ?1", [id])?;
+    tx.commit()?;
+    Ok(PlaylistSnapshot { name, paths })
+}
+
+/// 按快照恢复播放列表（条目顺序与暂时缺失文件的条目一并恢复）
+pub fn restore_playlist(conn: &mut Connection, name: &str, paths: &[String]) -> Result<i64> {
+    let tx = conn.transaction()?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    tx.execute(
+        "INSERT INTO playlists (name, created_at) VALUES (?1, ?2)",
+        params![name, now],
+    )?;
+    let id = tx.last_insert_rowid();
+    let mut stmt = tx.prepare(
+        "INSERT INTO playlist_entries (playlist_id, path, position) VALUES (?1, ?2, ?3)",
+    )?;
+    for (i, path) in paths.iter().enumerate() {
+        stmt.execute(params![id, path, i as i64])?;
+    }
+    drop(stmt);
+    tx.commit()?;
+    Ok(id)
 }
 
 pub fn playlist_tracks(conn: &Connection, playlist_id: i64) -> Result<Vec<PlaylistEntry>> {
@@ -343,6 +385,46 @@ pub fn playlist_reorder(conn: &Connection, playlist_id: i64, entry_ids: &[i64]) 
     Ok(())
 }
 
+/// 移动到其他播放列表：同一事务内先把条目路径加入目标（按路径去重），
+/// 再从源列表按条目 id 移除；任一步失败整体回滚。
+pub fn playlist_move(
+    conn: &mut Connection,
+    source_id: i64,
+    target_id: i64,
+    entry_ids: &[i64],
+) -> Result<(i64, i64)> {
+    // 先读后写：用 IMMEDIATE 直接拿写锁，避免 WAL 下读快照升级写事务时 SQLITE_BUSY_SNAPSHOT
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if tx
+        .query_row("SELECT 1 FROM playlists WHERE id = ?1", [target_id], |_| Ok(()))
+        .is_err()
+    {
+        anyhow::bail!("目标播放列表不存在");
+    }
+    let paths = {
+        let mut stmt = tx.prepare(
+            "SELECT path FROM playlist_entries WHERE id = ?1 AND playlist_id = ?2",
+        )?;
+        let mut paths = Vec::new();
+        for id in entry_ids {
+            if let Ok(path) = stmt.query_row(params![id, source_id], |r| r.get::<_, String>(0)) {
+                paths.push(path);
+            }
+        }
+        paths
+    };
+    let (added, skipped) = playlist_add(&tx, target_id, &paths)?;
+    {
+        let mut stmt =
+            tx.prepare("DELETE FROM playlist_entries WHERE id = ?1 AND playlist_id = ?2")?;
+        for id in entry_ids {
+            stmt.execute(params![id, source_id])?;
+        }
+    }
+    tx.commit()?;
+    Ok((added, skipped))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,7 +457,7 @@ mod tests {
 
     #[test]
     fn playlist_add_dedupes_reorders_and_hides_missing() {
-        let conn = test_conn();
+        let mut conn = test_conn();
         let id = create_playlist(&conn, "测试").unwrap();
         let paths = ["a.flac", "b.flac", "c.flac"].map(String::from);
 
@@ -406,7 +488,26 @@ mod tests {
         playlist_remove_entries(&conn, id, &[ids[0]]).unwrap();
         assert_eq!(entry_paths(&conn, id), ["c.flac", "b.flac"]);
 
-        delete_playlist(&conn, id).unwrap();
+        let snapshot = delete_playlist(&mut conn, id).unwrap();
+        assert_eq!(snapshot.name, "测试");
+        assert_eq!(snapshot.paths, ["c.flac", "b.flac"]);
         assert!(list_playlists(&conn).unwrap().is_empty());
+
+        let restored = restore_playlist(&mut conn, &snapshot.name, &snapshot.paths).unwrap();
+        assert_eq!(entry_paths(&conn, restored), ["c.flac", "b.flac"]);
+    }
+
+    #[test]
+    fn playlist_move_adds_to_target_then_removes_from_source() {
+        let mut conn = test_conn();
+        let a = create_playlist(&conn, "A").unwrap();
+        let b = create_playlist(&conn, "B").unwrap();
+        playlist_add(&conn, a, &["x.flac".to_string(), "y.flac".to_string()]).unwrap();
+        playlist_add(&conn, b, &["y.flac".to_string()]).unwrap();
+
+        let ids = entry_ids(&conn, a);
+        assert_eq!(playlist_move(&mut conn, a, b, &ids).unwrap(), (1, 1));
+        assert!(entry_paths(&conn, a).is_empty());
+        assert_eq!(entry_paths(&conn, b), ["y.flac", "x.flac"]);
     }
 }

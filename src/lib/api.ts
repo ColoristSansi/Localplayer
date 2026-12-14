@@ -54,6 +54,12 @@ export interface PlaylistAddResult {
   skipped: number;
 }
 
+/** 删除播放列表时的快照，用于撤销（按 position 排序的全部路径） */
+export interface PlaylistSnapshot {
+  name: string;
+  paths: string[];
+}
+
 export interface AppInfo {
   version: string;
   data_dir: string;
@@ -116,9 +122,14 @@ export const api = {
     invoke<number>("create_playlist", { name, ids }),
   renamePlaylist: (playlistId: number, name: string) =>
     invoke<void>("rename_playlist", { playlistId, name }),
-  deletePlaylist: (playlistId: number) => invoke<void>("delete_playlist", { playlistId }),
+  deletePlaylist: (playlistId: number) =>
+    invoke<PlaylistSnapshot>("delete_playlist", { playlistId }),
+  restorePlaylist: (name: string, paths: string[]) =>
+    invoke<number>("restore_playlist", { name, paths }),
   playlistAdd: (playlistId: number, ids: number[]) =>
     invoke<PlaylistAddResult>("playlist_add", { playlistId, ids }),
+  playlistMove: (sourceId: number, targetId: number, entryIds: number[]) =>
+    invoke<PlaylistAddResult>("playlist_move", { sourceId, targetId, entryIds }),
   playlistRemove: (playlistId: number, entryIds: number[]) =>
     invoke<void>("playlist_remove_entries", { playlistId, entryIds }),
   playlistReorder: (playlistId: number, entryIds: number[]) =>

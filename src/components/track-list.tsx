@@ -14,6 +14,9 @@ import { cn } from "@/lib/utils";
 import { Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+/** 跨列表拖拽的曲目 id 载荷（JSON 数组） */
+export const TRACK_DRAG_MIME = "application/x-localplayer-tracks";
+
 interface TrackListProps {
   tracks: Track[];
   currentId?: number | null;
@@ -24,6 +27,9 @@ interface TrackListProps {
   onAddToPlaylist?: (playlistId: number | null, tracks: Track[]) => void;
   onRemoveFromPlaylist?: (tracks: Track[]) => void;
   onReorder?: (from: number, to: number) => void;
+  onSelectionChange?: (ids: ReadonlySet<number>) => void;
+  /** 变化时清空选中（批量移除/移动后由父组件递增） */
+  selectionVersion?: number;
   showArtist?: boolean;
   showAlbum?: boolean;
   showGenre?: boolean;
@@ -40,6 +46,8 @@ export function TrackList({
   onAddToPlaylist,
   onRemoveFromPlaylist,
   onReorder,
+  onSelectionChange,
+  selectionVersion,
   showArtist = true,
   showAlbum = true,
   showGenre = false,
@@ -48,11 +56,20 @@ export function TrackList({
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
-  const anchorRef = useRef(-1);
+  const anchorIdRef = useRef<number | null>(null);
   const menuIndexRef = useRef(-1);
   const dragFromRef = useRef(-1);
   const currentRowRef = useRef<HTMLDivElement | null>(null);
   const lastCurrentRef = useRef<number | null | undefined>(undefined);
+
+  useEffect(() => {
+    onSelectionChange?.(selected);
+  }, [selected, onSelectionChange]);
+
+  useEffect(() => {
+    setSelected(new Set());
+    anchorIdRef.current = null;
+  }, [selectionVersion]);
 
   // 自动切歌时把当前播放行滚入可视区（手动浏览不打断）
   useEffect(() => {
@@ -86,18 +103,22 @@ export function TrackList({
 
   const rowClick = (e: React.MouseEvent, index: number) => {
     const id = tracks[index].id;
-    if (e.shiftKey && anchorRef.current >= 0) {
-      const [a, b] = [anchorRef.current, index].sort((x, y) => x - y);
+    const anchorIndex =
+      anchorIdRef.current == null
+        ? -1
+        : tracks.findIndex((t) => t.id === anchorIdRef.current);
+    if (e.shiftKey && anchorIndex >= 0) {
+      const [a, b] = [anchorIndex, index].sort((x, y) => x - y);
       setSelected(new Set(tracks.slice(a, b + 1).map((t) => t.id)));
     } else if (e.ctrlKey || e.metaKey) {
       const next = new Set(selectedRef.current);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       setSelected(next);
-      anchorRef.current = index;
+      anchorIdRef.current = id;
     } else {
       setSelected(new Set([id]));
-      anchorRef.current = index;
+      anchorIdRef.current = id;
     }
   };
 
@@ -114,7 +135,7 @@ export function TrackList({
       const next = new Set([id]);
       selectedRef.current = next;
       setSelected(next);
-      anchorRef.current = index;
+      anchorIdRef.current = id;
     }
   };
 
@@ -134,16 +155,17 @@ export function TrackList({
                   key={t.id}
                   data-row-index={i}
                   ref={isCurrent ? currentRowRef : undefined}
-                  draggable={!!onReorder}
-                  onDragStart={
-                    onReorder
-                      ? (e) => {
-                          dragFromRef.current = i;
-                          e.dataTransfer.effectAllowed = "move";
-                          e.dataTransfer.setData("text/plain", String(i));
-                        }
-                      : undefined
-                  }
+                  draggable
+                  onDragStart={(e) => {
+                    if (onReorder) dragFromRef.current = i;
+                    // 选中多行时整组拖拽，未选中的行只带自己
+                    const ids = selectedRef.current.has(t.id)
+                      ? tracks.filter((x) => selectedRef.current.has(x.id)).map((x) => x.id)
+                      : [t.id];
+                    e.dataTransfer.effectAllowed = "copyMove";
+                    e.dataTransfer.setData(TRACK_DRAG_MIME, JSON.stringify(ids));
+                    if (onReorder) e.dataTransfer.setData("text/plain", String(i));
+                  }}
                   onDragOver={onReorder ? (e) => e.preventDefault() : undefined}
                   onDrop={
                     onReorder

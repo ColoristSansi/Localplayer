@@ -18,11 +18,13 @@ import {
   GenresView,
   LibraryEmpty,
   PlaylistDetailView,
+  PlaylistDropOverlay,
   PlaylistsView,
   SearchView,
   TracksView,
   type ViewActions,
 } from "@/components/views";
+import { TRACK_DRAG_MIME } from "@/components/track-list";
 import { useColorTheme } from "@/hooks/use-color-theme";
 import { useLibrary } from "@/hooks/use-library";
 import { usePlayer } from "@/hooks/use-player";
@@ -80,6 +82,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [fabOpen, setFabOpen] = useState(false);
   const [newPlaylistTracks, setNewPlaylistTracks] = useState<Track[] | null>(null);
+  const [draggingTracks, setDraggingTracks] = useState(false);
 
   const { tracks, folders, scanning, progress, refresh } = library;
   const folderCounts = useMemo(() => {
@@ -134,6 +137,27 @@ export default function App() {
   // 切换视图或搜索时收起右下角菜单
   useEffect(() => setFabOpen(false), [view, query]);
 
+  // 拖起曲目时在左侧浮出播放列表投放面板
+  useEffect(() => {
+    const start = (e: DragEvent) => {
+      if (
+        e.dataTransfer?.types.includes(TRACK_DRAG_MIME) ||
+        e.dataTransfer?.getData(TRACK_DRAG_MIME)
+      ) {
+        setDraggingTracks(true);
+      }
+    };
+    const end = () => setDraggingTracks(false);
+    window.addEventListener("dragstart", start);
+    window.addEventListener("dragend", end);
+    window.addEventListener("drop", end);
+    return () => {
+      window.removeEventListener("dragstart", start);
+      window.removeEventListener("dragend", end);
+      window.removeEventListener("drop", end);
+    };
+  }, []);
+
   const navigate = useCallback(
     (v: View) => {
       setHistory((h) => [...h, view]);
@@ -156,8 +180,23 @@ export default function App() {
     setQuery("");
   };
 
-  const actions: ViewActions = useMemo(
-    () => ({
+  const actions: ViewActions = useMemo(() => {
+    const addIdsToPlaylist = (playlistId: number, ids: number[]) => {
+      const target = playlists.find((p) => p.id === playlistId);
+      const name = target?.name ?? "播放列表";
+      api
+        .playlistAdd(playlistId, ids)
+        .then((r) => {
+          toast.success(
+            r.added === 0 && r.skipped
+              ? `「${name}」中已存在这 ${r.skipped} 首`
+              : `已加入「${name}」${r.added} 首${r.skipped ? `，跳过 ${r.skipped} 首已存在` : ""}`,
+          );
+          refreshPlaylists();
+        })
+        .catch((e) => toast.error(`加入播放列表失败：${e}`));
+    };
+    return {
       play: (list, start) => {
         player.playList(list, start).catch((e) => toast.error(`播放失败：${e}`));
       },
@@ -176,20 +215,12 @@ export default function App() {
           setNewPlaylistTracks(list);
           return;
         }
-        const target = playlists.find((p) => p.id === playlistId);
-        api
-          .playlistAdd(
-            playlistId,
-            list.map((t) => t.id),
-          )
-          .then((r) => {
-            toast.success(
-              `已加入「${target?.name ?? "播放列表"}」${r.added} 首${r.skipped ? `，跳过 ${r.skipped} 首已存在` : ""}`,
-            );
-            refreshPlaylists();
-          })
-          .catch((e) => toast.error(`加入播放列表失败：${e}`));
+        addIdsToPlaylist(
+          playlistId,
+          list.map((t) => t.id),
+        );
       },
+      addIdsToPlaylist,
       refreshPlaylists,
       openPlaylist: (id) => navigate({ kind: "playlist", id }),
       openAlbum: (key) => navigate({ kind: "album", key }),
@@ -197,10 +228,9 @@ export default function App() {
       openGenre: (name) => navigate({ kind: "genre", name }),
       back: goBack,
       canGoBack: history.length > 0,
-    }),
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [player, navigate, history.length, playlists, refreshPlaylists],
-  );
+  }, [player, navigate, history.length, playlists, refreshPlaylists]);
 
   const pickFolder = async () => {
     try {
@@ -417,6 +447,9 @@ export default function App() {
         onVolumeChange={(v) => player.setVolume(v / 100)}
         onToggleMute={() => player.setVolume(volumePct > 0 ? 0 : lastVolumeRef.current)}
       />
+      {draggingTracks && playlists.length > 0 && (
+        <PlaylistDropOverlay playlists={playlists} onAdd={actions.addIdsToPlaylist} />
+      )}
       <div className="grain-overlay" aria-hidden />
     </div>
   );

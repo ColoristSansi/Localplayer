@@ -9,7 +9,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { api, type Track } from "@/lib/api";
+import { api, type PlaylistSummary, type Track } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -138,8 +138,7 @@ export function AddTracksDialog({
   );
 }
 
-interface NewPlaylistDialogProps {
-  open: boolean;
+interface NewPlaylistDialogProps {  open: boolean;
   onOpenChange: (open: boolean) => void;
   tracks: Track[];
   onCreated: () => void;
@@ -199,6 +198,123 @@ export function NewPlaylistDialog({
           </Button>
           <Button size="sm" disabled={!name.trim() || busy} onClick={create}>
             创建
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+interface CopyMoveDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  mode: "copy" | "move";
+  sourceId: number;
+  /** 复制用曲目 id（后端按路径去重） */
+  trackIds: number[];
+  /** 移动用条目 id（后端按条目从源列表移除） */
+  entryIds: number[];
+  playlists: PlaylistSummary[];
+  onDone: () => void;
+}
+
+export function CopyMoveDialog({
+  open,
+  onOpenChange,
+  mode,
+  sourceId,
+  trackIds,
+  entryIds,
+  playlists,
+  onDone,
+}: CopyMoveDialogProps) {
+  const [busy, setBusy] = useState(false);
+  const targets = playlists.filter((p) => p.id !== sourceId);
+  const verb = mode === "copy" ? "复制" : "移动";
+
+  const run = async (target: PlaylistSummary) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const r =
+        mode === "copy"
+          ? await api.playlistAdd(target.id, trackIds)
+          : await api.playlistMove(sourceId, target.id, entryIds);
+      toast.success(
+        `已${verb} ${r.added} 首到「${target.name}」${r.skipped ? `，${r.skipped} 首目标中已存在` : ""}`,
+      );
+      onDone();
+      onOpenChange(false);
+    } catch (e) {
+      toast.error(`${verb}失败：${e}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-sm">
+        <DialogHeader>
+          <DialogTitle>{verb}到其他播放列表</DialogTitle>
+        </DialogHeader>
+        {targets.length === 0 ? (
+          <p className="text-xs text-muted-foreground">没有其他播放列表，先新建一个。</p>
+        ) : (
+          <ScrollArea className="max-h-72">
+            <div className="space-y-0.5 pr-2">
+              {targets.map((p) => (
+                <button
+                  key={p.id}
+                  disabled={busy}
+                  onClick={() => run(p)}
+                  className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent/50 disabled:opacity-50"
+                >
+                  <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                  <span className="shrink-0 text-[11px] text-muted-foreground">{p.count} 首</span>
+                </button>
+              ))}
+            </div>
+          </ScrollArea>
+        )}
+        <DialogFooter>
+          <Button variant="secondary" size="sm" onClick={() => onOpenChange(false)}>
+            取消
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+interface DeletePlaylistDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  playlist: PlaylistSummary | null;
+  onConfirm: () => void;
+}
+
+export function DeletePlaylistDialog({
+  open,
+  onOpenChange,
+  playlist,
+  onConfirm,
+}: DeletePlaylistDialogProps) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-sm">
+        <DialogHeader>
+          <DialogTitle>删除播放列表</DialogTitle>
+        </DialogHeader>
+        <p className="text-xs text-muted-foreground">
+          删除「{playlist?.name}」？列表中的 {playlist?.count ?? 0} 首曲目会从该列表移除，曲库中的文件不受影响。
+        </p>
+        <DialogFooter>
+          <Button variant="secondary" size="sm" onClick={() => onOpenChange(false)}>
+            取消
+          </Button>
+          <Button size="sm" onClick={onConfirm}>
+            删除
           </Button>
         </DialogFooter>
       </DialogContent>

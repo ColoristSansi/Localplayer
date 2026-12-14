@@ -285,9 +285,26 @@ fn rename_playlist(
 }
 
 #[tauri::command]
-fn delete_playlist(state: State<'_, AppState>, playlist_id: i64) -> Result<(), String> {
-    let conn = ok(db::connect(&state.db_path))?;
-    ok(db::delete_playlist(&conn, playlist_id))
+fn delete_playlist(
+    state: State<'_, AppState>,
+    playlist_id: i64,
+) -> Result<db::PlaylistSnapshot, String> {
+    let mut conn = ok(db::connect(&state.db_path))?;
+    ok(db::delete_playlist(&mut conn, playlist_id))
+}
+
+#[tauri::command]
+fn restore_playlist(
+    state: State<'_, AppState>,
+    name: String,
+    paths: Vec<String>,
+) -> Result<i64, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("播放列表名称不能为空".into());
+    }
+    let mut conn = ok(db::connect(&state.db_path))?;
+    ok(db::restore_playlist(&mut conn, name, &paths))
 }
 
 #[tauri::command]
@@ -300,6 +317,21 @@ fn playlist_add(
     let tracks = ok(db::tracks_by_ids(&conn, &ids))?;
     let paths: Vec<String> = tracks.into_iter().map(|t| t.path).collect();
     let (added, skipped) = ok(db::playlist_add(&conn, playlist_id, &paths))?;
+    Ok(PlaylistAddResult { added, skipped })
+}
+
+#[tauri::command]
+fn playlist_move(
+    state: State<'_, AppState>,
+    source_id: i64,
+    target_id: i64,
+    entry_ids: Vec<i64>,
+) -> Result<PlaylistAddResult, String> {
+    if source_id == target_id {
+        return Err("不能移动到同一个播放列表".into());
+    }
+    let mut conn = ok(db::connect(&state.db_path))?;
+    let (added, skipped) = ok(db::playlist_move(&mut conn, source_id, target_id, &entry_ids))?;
     Ok(PlaylistAddResult { added, skipped })
 }
 
@@ -402,7 +434,9 @@ pub fn run() {
             create_playlist,
             rename_playlist,
             delete_playlist,
+            restore_playlist,
             playlist_add,
+            playlist_move,
             playlist_remove_entries,
             playlist_reorder
         ])
