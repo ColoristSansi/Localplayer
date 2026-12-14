@@ -232,6 +232,11 @@ fn set_shuffle(state: State<'_, AppState>, on: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn set_gapless(state: State<'_, AppState>, on: bool) {
+    state.engine.set_gapless(on);
+}
+
+#[tauri::command]
 fn queue_remove(state: State<'_, AppState>, index: usize) -> Result<(), String> {
     ok(state.engine.remove_index(index))
 }
@@ -441,6 +446,7 @@ pub fn run() {
             set_volume,
             set_repeat,
             set_shuffle,
+            set_gapless,
             queue_remove,
             queue_jump,
             queue_clear,

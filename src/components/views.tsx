@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { api, type PlaylistEntry, type PlaylistSummary, type Track } from "@/lib/api";
 import {
   artistAlbums,
+  filterTracks,
   searchAll,
   type AlbumGroup,
   type ArtistGroup,
@@ -159,10 +160,13 @@ export function AlbumsView({
 
 export function AlbumDetailView({
   album,
+  filter,
   currentId,
   playing,
   actions,
-}: ListProps & { album: AlbumGroup }) {
+}: ListProps & { album: AlbumGroup; filter?: string }) {
+  const q = filter?.trim() ?? "";
+  const visible = q ? filterTracks(album.tracks, q) : album.tracks;
   return (
     <div className="space-y-4 pb-3">
       <div className="pt-1">
@@ -184,15 +188,15 @@ export function AlbumDetailView({
             >
               {album.artist}
             </button>
-            <span> · {album.tracks.length} 首</span>
+            <span> · {q ? `${visible.length} / ${album.tracks.length}` : album.tracks.length} 首</span>
           </div>
           <div className="mt-2.5">
-            <PlayButtons tracks={album.tracks} actions={actions} />
+            <PlayButtons tracks={visible} actions={actions} />
           </div>
         </div>
       </div>
       <TrackList
-        tracks={album.tracks}
+        tracks={visible}
         currentId={currentId}
         playing={playing}
         onPlay={actions.play}
@@ -201,6 +205,7 @@ export function AlbumDetailView({
         onAddToPlaylist={actions.addToPlaylist}
         showArtist={false}
         showAlbum={false}
+        emptyText={q ? "没有匹配的曲目" : "没有曲目"}
       />
     </div>
   );
@@ -245,11 +250,14 @@ export function ArtistsView({
 export function ArtistDetailView({
   artist,
   albums,
+  filter,
   currentId,
   playing,
   actions,
-}: ListProps & { artist: ArtistGroup; albums: AlbumGroup[] }) {
+}: ListProps & { artist: ArtistGroup; albums: AlbumGroup[]; filter?: string }) {
   const ownAlbums = artistAlbums(albums, artist.name);
+  const q = filter?.trim() ?? "";
+  const visible = q ? filterTracks(artist.tracks, q) : artist.tracks;
   return (
     <div className="space-y-4 pb-3">
       <div className="pt-1">
@@ -264,13 +272,14 @@ export function ArtistDetailView({
             <div className="text-[11px] tracking-wider text-muted-foreground">艺术家</div>
             <h1 className="text-2xl font-bold tracking-tight">{artist.name}</h1>
             <div className="text-[11px] text-muted-foreground">
-              {ownAlbums.length} 张专辑 · {artist.tracks.length} 首
+              {ownAlbums.length} 张专辑 ·{" "}
+              {q ? `${visible.length} / ${artist.tracks.length} 首` : `${artist.tracks.length} 首`}
             </div>
           </div>
         </div>
-        <PlayButtons tracks={artist.tracks} actions={actions} />
+        <PlayButtons tracks={visible} actions={actions} />
       </div>
-      {ownAlbums.length > 0 && (
+      {!q && ownAlbums.length > 0 && (
         <div className={GRID}>
           {ownAlbums.map((a) => (
             <AlbumCard key={a.key} album={a} actions={actions} />
@@ -279,7 +288,7 @@ export function ArtistDetailView({
       )}
       <TrackList
         key={artist.name}
-        tracks={artist.tracks}
+        tracks={visible}
         currentId={currentId}
         playing={playing}
         onPlay={actions.play}
@@ -287,6 +296,7 @@ export function ArtistDetailView({
         playlists={actions.playlists}
         onAddToPlaylist={actions.addToPlaylist}
         sortable
+        emptyText={q ? "没有匹配的曲目" : "没有曲目"}
       />
     </div>
   );
@@ -328,10 +338,13 @@ export function GenresView({
 
 export function GenreDetailView({
   genre,
+  filter,
   currentId,
   playing,
   actions,
-}: ListProps & { genre: GenreGroup }) {
+}: ListProps & { genre: GenreGroup; filter?: string }) {
+  const q = filter?.trim() ?? "";
+  const visible = q ? filterTracks(genre.tracks, q) : genre.tracks;
   return (
     <div className="space-y-3 pb-3">
       <div className="pt-1">
@@ -341,13 +354,15 @@ export function GenreDetailView({
         <div>
           <div className="text-[11px] tracking-wider text-muted-foreground">流派</div>
           <h1 className="text-2xl font-bold tracking-tight">{genre.name}</h1>
-          <p className="text-[11px] text-muted-foreground">{genre.tracks.length} 首曲目</p>
+          <p className="text-[11px] text-muted-foreground">
+            {q ? `${visible.length} / ${genre.tracks.length} 首曲目` : `${genre.tracks.length} 首曲目`}
+          </p>
         </div>
-        <PlayButtons tracks={genre.tracks} actions={actions} />
+        <PlayButtons tracks={visible} actions={actions} />
       </div>
       <TrackList
         key={genre.name}
-        tracks={genre.tracks}
+        tracks={visible}
         currentId={currentId}
         playing={playing}
         onPlay={actions.play}
@@ -356,6 +371,7 @@ export function GenreDetailView({
         onAddToPlaylist={actions.addToPlaylist}
         showAlbum
         sortable
+        emptyText={q ? "没有匹配的曲目" : "没有曲目"}
       />
     </div>
   );
@@ -616,13 +632,13 @@ export function PlaylistsView({ actions }: { actions: ViewActions }) {
 export function PlaylistDetailView({
   playlist,
   libraryTracks,
+  filter,
   currentId,
   playing,
   actions,
-}: ListProps & { playlist: PlaylistSummary; libraryTracks: Track[] }) {
+}: ListProps & { playlist: PlaylistSummary; libraryTracks: Track[]; filter: string }) {
   const [entries, setEntries] = useState<PlaylistEntry[] | null>(null);
   const [addOpen, setAddOpen] = useState(false);
-  const [filter, setFilter] = useState("");
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<number>>(new Set());
   const [selectionVersion, setSelectionVersion] = useState(0);
   const [copyMove, setCopyMove] = useState<"copy" | "move" | null>(null);
@@ -639,12 +655,8 @@ export function PlaylistDetailView({
   const list = entries ?? [];
   const cover = list[0]?.cover ?? playlist.cover;
 
-  const q = filter.trim().toLowerCase();
-  const visible = q
-    ? list.filter((e) =>
-        [e.title, e.artist, e.album, e.genre, e.path].some((s) => s.toLowerCase().includes(q)),
-      )
-    : list;
+  const q = filter.trim();
+  const visible = filterTracks(list, filter);
   const selected = visible.filter((e) => selectedIds.has(e.id));
   const totalMs = (tracks: Track[]) => tracks.reduce((sum, t) => sum + t.duration_ms, 0);
   const otherPlaylists = actions.playlists.filter((p) => p.id !== playlist.id);
@@ -739,17 +751,11 @@ export function PlaylistDetailView({
                 <FolderInput /> 移动到…
               </Button>
             </span>
+            {q && (
+              <span className="text-[11px] text-muted-foreground">过滤中，拖拽排序已暂停</span>
+            )}
           </div>
         </div>
-      </div>
-      <div className="flex items-center gap-2">
-        <Input
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          placeholder="过滤曲目：标题、艺术家、专辑、流派、路径"
-          className="h-8 w-72 text-xs"
-        />
-        {q && <span className="text-[11px] text-muted-foreground">过滤中，拖拽排序已暂停</span>}
       </div>
       <TrackList
         tracks={visible}

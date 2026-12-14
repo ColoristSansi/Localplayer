@@ -73,6 +73,7 @@ export default function App() {
   const { playlists, refresh: refreshPlaylists } = usePlaylists();
   const { setColorTheme, custom, randomize, overrideToken, resetToken, resetMode } = useColorTheme();
   const { texture, setLevel: setTextureLevel } = useTexture();
+  const [gapless, setGapless] = useState(() => localStorage.getItem("localplayer.gapless") === "1");
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [booted, setBooted] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);
@@ -120,6 +121,16 @@ export default function App() {
         setBootError(String(e));
       });
   }, []);
+
+  // 无缝播放开关（实验）：本地记忆，启动时同步给播放引擎
+  useEffect(() => {
+    api.setGapless(gapless).catch(() => {});
+  }, [gapless]);
+
+  const changeGapless = (on: boolean) => {
+    localStorage.setItem("localplayer.gapless", on ? "1" : "0");
+    setGapless(on);
+  };
 
   // 空格键播放/暂停
   useEffect(() => {
@@ -266,7 +277,22 @@ export default function App() {
   const artist = view.kind === "artist" ? artists.find((a) => a.name === view.name) : undefined;
   const genre = view.kind === "genre" ? genres.find((g) => g.name === view.name) : undefined;
   const playlist = view.kind === "playlist" ? playlists.find((p) => p.id === view.id) : undefined;
-  const searchActive = query.trim().length > 0;
+  // 详情页里顶栏搜索框就地过滤；顶层视图才切到全局搜索
+  const inDetail =
+    (view.kind === "album" && !!album) ||
+    (view.kind === "artist" && !!artist) ||
+    (view.kind === "genre" && !!genre) ||
+    (view.kind === "playlist" && !!playlist);
+  const searchActive = query.trim().length > 0 && !inDetail;
+  const searchPlaceholder = !inDetail
+    ? "搜索曲目、专辑、艺术家"
+    : view.kind === "album"
+      ? "在此专辑中搜索"
+      : view.kind === "artist"
+        ? "在此艺术家中搜索"
+        : view.kind === "genre"
+          ? "在此流派中搜索"
+          : "在播放列表中搜索";
 
   // 右下角悬浮组作用的曲目集合（列表页与搜索结果页）
   const floatingTracks = searchActive
@@ -298,7 +324,13 @@ export default function App() {
     content = <AlbumsView albums={albums} actions={actions} />;
   } else if (view.kind === "album" && album) {
     content = (
-      <AlbumDetailView album={album} currentId={currentId} playing={playing} actions={actions} />
+      <AlbumDetailView
+        album={album}
+        filter={query}
+        currentId={currentId}
+        playing={playing}
+        actions={actions}
+      />
     );
   } else if (view.kind === "artists" || (view.kind === "artist" && !artist)) {
     content = <ArtistsView artists={artists} actions={actions} />;
@@ -307,6 +339,7 @@ export default function App() {
       <ArtistDetailView
         artist={artist}
         albums={albums}
+        filter={query}
         currentId={currentId}
         playing={playing}
         actions={actions}
@@ -316,7 +349,13 @@ export default function App() {
     content = <GenresView genres={genres} actions={actions} />;
   } else if (view.kind === "genre" && genre) {
     content = (
-      <GenreDetailView genre={genre} currentId={currentId} playing={playing} actions={actions} />
+      <GenreDetailView
+        genre={genre}
+        filter={query}
+        currentId={currentId}
+        playing={playing}
+        actions={actions}
+      />
     );
   } else if (view.kind === "playlists") {
     content = <PlaylistsView actions={actions} />;
@@ -325,6 +364,7 @@ export default function App() {
       <PlaylistDetailView
         playlist={playlist}
         libraryTracks={tracks}
+        filter={query}
         currentId={currentId}
         playing={playing}
         actions={actions}
@@ -347,6 +387,7 @@ export default function App() {
           onNavigate={goRoot}
           query={query}
           onQueryChange={setQuery}
+          placeholder={searchPlaceholder}
           scanning={scanning}
           progress={progress}
           onOpenSettings={() => setSettingsOpen(true)}
@@ -446,6 +487,8 @@ export default function App() {
         volume={volumePct}
         onVolumeChange={(v) => player.setVolume(v / 100)}
         onToggleMute={() => player.setVolume(volumePct > 0 ? 0 : lastVolumeRef.current)}
+        gapless={gapless}
+        onGaplessChange={changeGapless}
       />
       {draggingTracks && playlists.length > 0 && (
         <PlaylistDropOverlay playlists={playlists} onAdd={actions.addIdsToPlaylist} />

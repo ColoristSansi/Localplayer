@@ -25,6 +25,7 @@ interface TopBarProps {
   onNavigate: (kind: NavKind) => void;
   query: string;
   onQueryChange: (q: string) => void;
+  placeholder?: string;
   scanning: boolean;
   progress: ScanProgress | null;
   onOpenSettings: () => void;
@@ -43,6 +44,7 @@ export function TopBar({
   onNavigate,
   query,
   onQueryChange,
+  placeholder = "搜索曲目、专辑、艺术家",
   scanning,
   progress,
   onOpenSettings,
@@ -120,7 +122,7 @@ export function TopBar({
                 inputRef.current?.blur();
               }
             }}
-            placeholder="搜索曲目、专辑、艺术家"
+            placeholder={placeholder}
             className="h-8 pl-7 text-xs"
           />
         </div>

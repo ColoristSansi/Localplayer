@@ -88,6 +88,15 @@ export function artistAlbums(albums: AlbumGroup[], name: string): AlbumGroup[] {
   return albums.filter((a) => a.artist === name || a.tracks.some((t) => t.artist === name));
 }
 
+/** 详情页就地过滤：标题、艺术家、专辑、流派、路径，大小写不敏感 */
+export function filterTracks<T extends Track>(tracks: T[], query: string): T[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return tracks;
+  return tracks.filter((t) =>
+    [t.title, t.artist, t.album, t.genre, t.path].some((s) => s.toLowerCase().includes(q)),
+  );
+}
+
 export function searchAll(tracks: Track[], query: string) {
   const q = query.trim().toLowerCase();
   if (!q) return { tracks: [] as Track[], albums: [] as AlbumGroup[], artists: [] as ArtistGroup[] };

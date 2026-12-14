@@ -113,6 +113,7 @@ export const api = {
   setVolume: (volume: number) => invoke<void>("set_volume", { volume }),
   setRepeat: (mode: RepeatMode) => invoke<void>("set_repeat", { mode }),
   setShuffle: (on: boolean) => invoke<void>("set_shuffle", { on }),
+  setGapless: (on: boolean) => invoke<void>("set_gapless", { on }),
   queueRemove: (index: number) => invoke<void>("queue_remove", { index }),
   queueJump: (index: number) => invoke<void>("queue_jump", { index }),
   queueClear: () => invoke<void>("queue_clear"),

@@ -6,6 +6,7 @@ use souvlaki::{
     SeekDirection,
 };
 use std::fs::File;
+use std::io::BufReader;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -83,6 +84,10 @@ struct Inner {
     volume: f32,
     tick: u64,
     rng: u64,
+    /// 设置里的「无缝播放（实验）」开关
+    gapless: bool,
+    /// 已提前解码并挂到 rodio 队列的下一首（队列索引）
+    pending: Option<usize>,
 }
 
 pub struct PlayerEngine {
@@ -120,6 +125,11 @@ fn build_order(len: usize, shuffle: bool, first: usize, rng: &mut u64) -> Vec<us
     v
 }
 
+fn open_decoder(path: &str) -> Result<Decoder<BufReader<File>>> {
+    let file = File::open(path).with_context(|| format!("无法打开文件: {path}"))?;
+    Decoder::try_from(file).map_err(|e| anyhow!("无法解码 {path}: {e}"))
+}
+
 impl PlayerEngine {
     pub fn new(db_path: PathBuf, covers_dir: PathBuf) -> Arc<Self> {
         let seed = std::time::SystemTime::now()
@@ -141,6 +151,8 @@ impl PlayerEngine {
                 volume: 0.8,
                 tick: 0,
                 rng: seed,
+                gapless: false,
+                pending: None,
             }),
             player: Mutex::new(None),
             sink: Mutex::new(None),
@@ -293,9 +305,7 @@ impl PlayerEngine {
             .cloned()
             .ok_or_else(|| anyhow!("队列为空"))?;
         self.ensure_audio()?;
-        let file = File::open(&track.path).with_context(|| format!("无法打开文件: {}", track.path))?;
-        let decoder = Decoder::try_from(file)
-            .map_err(|e| anyhow!("无法解码 {}: {e}", track.path))?;
+        let decoder = open_decoder(&track.path)?;
         {
             let pl = self.player.lock().unwrap();
             if let Some(p) = pl.as_ref() {
@@ -317,8 +327,59 @@ impl PlayerEngine {
         inner.loaded = true;
         inner.playing = autoplay;
         inner.position_ms = start_ms.min(track.duration_ms.max(0) as u64);
+        self.preload_next(inner);
         self.smtc_sync(inner);
         Ok(())
+    }
+
+    /// 何时走无缝播放：开关开启、随机关闭、循环为 off
+    fn gapless_ready(gapless: bool, shuffle: bool, repeat: Repeat) -> bool {
+        gapless && !shuffle && repeat == Repeat::Off
+    }
+
+    /// 顺序播放时提前解码并挂上下一首，曲间由 rodio 队列直接衔接
+    fn preload_next(&self, inner: &mut Inner) {
+        inner.pending = None;
+        if !Self::gapless_ready(inner.gapless, inner.shuffle, inner.repeat) {
+            return;
+        }
+        let guard = self.player.lock().unwrap();
+        let Some(p) = guard.as_ref() else {
+            return;
+        };
+        let mut pos = inner.order_pos + 1;
+        while let Some(&idx) = inner.order.get(pos) {
+            match open_decoder(&inner.queue[idx].path) {
+                Ok(decoder) => {
+                    p.append(decoder);
+                    inner.pending = Some(idx);
+                    return;
+                }
+                // 坏文件直接跳过，与自动切歌的跳过口径一致
+                Err(e) => eprintln!("跳过无法播放的曲目: {e}"),
+            }
+            pos += 1;
+        }
+    }
+
+    /// 预挂的下一首无法单独从 rodio 队列移除：要丢弃它只能重载当前曲目
+    fn resync_pending(&self, inner: &mut Inner) {
+        if inner.pending.take().is_some() {
+            if inner.loaded {
+                let (idx, pos, playing) = (inner.index, inner.position_ms, inner.playing);
+                let _ = self.load_track(inner, idx, playing, pos);
+            }
+        } else if inner.loaded {
+            self.preload_next(inner);
+        }
+    }
+
+    pub fn set_gapless(&self, on: bool) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.gapless = on;
+        self.resync_pending(&mut inner);
+        drop(inner);
+        self.persist();
     }
 
     pub fn play_queue(&self, queue: Vec<QueueTrack>, start_index: usize) -> Result<()> {
@@ -365,6 +426,9 @@ impl PlayerEngine {
             inner.order = (0..new_len).collect();
         } else {
             inner.order.extend(old_len..new_len);
+        }
+        if inner.loaded && inner.pending.is_none() {
+            self.preload_next(&mut inner);
         }
         drop(inner);
         self.persist();
@@ -585,6 +649,7 @@ impl PlayerEngine {
     pub fn set_repeat(&self, r: Repeat) {
         let mut inner = self.inner.lock().unwrap();
         inner.repeat = r;
+        self.resync_pending(&mut inner);
         drop(inner);
         self.persist();
     }
@@ -597,6 +662,7 @@ impl PlayerEngine {
         inner.order = build_order(inner.queue.len(), on, first, &mut rng);
         inner.rng = rng;
         inner.order_pos = inner.order.iter().position(|&x| x == first).unwrap_or(0);
+        self.resync_pending(&mut inner);
         drop(inner);
         self.persist();
     }
@@ -606,6 +672,8 @@ impl PlayerEngine {
         if i >= inner.queue.len() {
             return Ok(());
         }
+        // 队列改动会让预挂索引失效：先丢弃标记，必要时重载当前曲目一并丢弃预挂音源
+        let had_pending = inner.pending.take().is_some();
         inner.queue.remove(i);
         inner.order = inner
             .order
@@ -652,6 +720,13 @@ impl PlayerEngine {
                 inner.index -= 1;
             }
             inner.order_pos = inner.order.iter().position(|&x| x == inner.index).unwrap_or(0);
+            if had_pending {
+                let (idx, pos, playing) = (inner.index, inner.position_ms, inner.playing);
+                let r = self.load_track(&mut inner, idx, playing, pos);
+                drop(inner);
+                self.persist();
+                return r;
+            }
             drop(inner);
             self.persist();
             Ok(())
@@ -670,6 +745,7 @@ impl PlayerEngine {
         inner.loaded = false;
         inner.playing = false;
         inner.position_ms = 0;
+        inner.pending = None;
         self.smtc_sync(&inner);
         drop(inner);
         self.persist();
@@ -683,15 +759,37 @@ impl PlayerEngine {
                 None => (true, Duration::ZERO),
             }
         };
+        let pos_ms = pos.as_millis() as u64;
         let mut advance = false;
         let mut persist = false;
         {
             let mut inner = self.inner.lock().unwrap();
             if inner.loaded {
-                if inner.playing && empty {
+                // 预挂的下一首已经接上：rodio 位置回到开头（或两首都已播完）
+                let handoff = inner.pending.is_some()
+                    && inner.playing
+                    && (empty || pos_ms + 100 < inner.position_ms);
+                if let Some(next) = inner.pending.filter(|_| handoff) {
+                    inner.index = next;
+                    inner.order_pos = inner
+                        .order
+                        .iter()
+                        .position(|&x| x == next)
+                        .unwrap_or(inner.order_pos);
+                    inner.pending = None;
+                    inner.position_ms = if empty { 0 } else { pos_ms };
+                    if empty {
+                        // 两首都在两次 tick 之间播完，交给正常切歌继续
+                        advance = true;
+                    } else {
+                        self.preload_next(&mut inner);
+                    }
+                    self.smtc_sync(&inner);
+                    persist = true;
+                } else if inner.playing && empty {
                     advance = true;
                 } else {
-                    inner.position_ms = pos.as_millis() as u64;
+                    inner.position_ms = pos_ms;
                 }
             }
             inner.tick = inner.tick.wrapping_add(1);
@@ -781,5 +879,23 @@ impl PlayerEngine {
         inner.position_ms = sess.position_ms;
         inner.loaded = false;
         inner.playing = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gapless_gate_requires_switch_on_and_sequential_playback() {
+        // 开关开启 + 随机关闭 + 循环 off：走无缝播放
+        assert!(PlayerEngine::gapless_ready(true, false, Repeat::Off));
+        // 开关关闭：旧逻辑
+        assert!(!PlayerEngine::gapless_ready(false, false, Repeat::Off));
+        // 随机：旧逻辑
+        assert!(!PlayerEngine::gapless_ready(true, true, Repeat::Off));
+        // 循环 all / one：旧逻辑
+        assert!(!PlayerEngine::gapless_ready(true, false, Repeat::All));
+        assert!(!PlayerEngine::gapless_ready(true, false, Repeat::One));
     }
 }

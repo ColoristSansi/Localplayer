@@ -8,6 +8,7 @@ import {
 } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
+import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { IconVolume, IconVolumeX } from "@/components/transport-icons";
@@ -61,6 +62,8 @@ interface SettingsDialogProps {
   volume: number;
   onVolumeChange: (v: number) => void;
   onToggleMute: () => void;
+  gapless: boolean;
+  onGaplessChange: (on: boolean) => void;
 }
 
 const themeOptions = [
@@ -203,6 +206,8 @@ export function SettingsDialog({
   volume,
   onVolumeChange,
   onToggleMute,
+  gapless,
+  onGaplessChange,
 }: SettingsDialogProps) {
   const { theme, setTheme, resolvedTheme } = useTheme();
   const [foldersOpen, setFoldersOpen] = useState(false);
@@ -310,6 +315,16 @@ export function SettingsDialog({
               />
               <span className="w-9 text-right text-xs tabular-nums">{volume}%</span>
             </Row>
+            <Row label="无缝播放（实验）">
+              <Switch
+                checked={gapless}
+                onCheckedChange={onGaplessChange}
+                aria-label="无缝播放（实验）"
+              />
+            </Row>
+            <p className="text-[10px] text-muted-foreground">
+              仅顺序播放生效（随机关闭、循环为关闭）
+            </p>
           </Group>
 
           <Group title="曲库">
