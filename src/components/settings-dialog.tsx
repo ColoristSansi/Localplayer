@@ -64,6 +64,10 @@ interface SettingsDialogProps {
   onToggleMute: () => void;
   gapless: boolean;
   onGaplessChange: (on: boolean) => void;
+  crossfade: boolean;
+  crossfadeSecs: number;
+  onCrossfadeChange: (on: boolean) => void;
+  onCrossfadeSecsChange: (secs: number) => void;
 }
 
 const themeOptions = [
@@ -208,6 +212,10 @@ export function SettingsDialog({
   onToggleMute,
   gapless,
   onGaplessChange,
+  crossfade,
+  crossfadeSecs,
+  onCrossfadeChange,
+  onCrossfadeSecsChange,
 }: SettingsDialogProps) {
   const { theme, setTheme, resolvedTheme } = useTheme();
   const [foldersOpen, setFoldersOpen] = useState(false);
@@ -324,6 +332,30 @@ export function SettingsDialog({
             </Row>
             <p className="text-[10px] text-muted-foreground">
               仅顺序播放生效（随机关闭、循环为关闭）
+            </p>
+            <Row label="交叉淡化">
+              <Switch
+                checked={crossfade}
+                onCheckedChange={onCrossfadeChange}
+                aria-label="交叉淡化"
+              />
+            </Row>
+            {crossfade && (
+              <Row label="淡化时长">
+                <Slider
+                  className="w-32"
+                  value={[crossfadeSecs]}
+                  min={1}
+                  max={12}
+                  step={1}
+                  onValueChange={(v) => onCrossfadeSecsChange(v[0])}
+                  aria-label="淡化时长"
+                />
+                <span className="w-10 text-right text-xs tabular-nums">{crossfadeSecs} 秒</span>
+              </Row>
+            )}
+            <p className="text-[10px] text-muted-foreground">
+              仅自动切歌时淡化；与无缝播放互斥
             </p>
           </Group>
 

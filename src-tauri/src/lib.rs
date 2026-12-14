@@ -237,6 +237,11 @@ fn set_gapless(state: State<'_, AppState>, on: bool) {
 }
 
 #[tauri::command]
+fn set_crossfade(state: State<'_, AppState>, on: bool, seconds: u64) {
+    state.engine.set_crossfade(on, seconds);
+}
+
+#[tauri::command]
 fn queue_remove(state: State<'_, AppState>, index: usize) -> Result<(), String> {
     ok(state.engine.remove_index(index))
 }
@@ -447,6 +452,7 @@ pub fn run() {
             set_repeat,
             set_shuffle,
             set_gapless,
+            set_crossfade,
             queue_remove,
             queue_jump,
             queue_clear,

@@ -114,6 +114,8 @@ export const api = {
   setRepeat: (mode: RepeatMode) => invoke<void>("set_repeat", { mode }),
   setShuffle: (on: boolean) => invoke<void>("set_shuffle", { on }),
   setGapless: (on: boolean) => invoke<void>("set_gapless", { on }),
+  setCrossfade: (on: boolean, seconds: number) =>
+    invoke<void>("set_crossfade", { on, seconds }),
   queueRemove: (index: number) => invoke<void>("queue_remove", { index }),
   queueJump: (index: number) => invoke<void>("queue_jump", { index }),
   queueClear: () => invoke<void>("queue_clear"),

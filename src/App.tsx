@@ -74,6 +74,13 @@ export default function App() {
   const { setColorTheme, custom, randomize, overrideToken, resetToken, resetMode } = useColorTheme();
   const { texture, setLevel: setTextureLevel } = useTexture();
   const [gapless, setGapless] = useState(() => localStorage.getItem("localplayer.gapless") === "1");
+  const [crossfade, setCrossfade] = useState(
+    () => localStorage.getItem("localplayer.crossfade") === "1",
+  );
+  const [crossfadeSecs, setCrossfadeSecs] = useState(() => {
+    const saved = Math.round(Number(localStorage.getItem("localplayer.crossfadeSecs")));
+    return saved >= 1 && saved <= 12 ? saved : 3;
+  });
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [booted, setBooted] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);
@@ -127,9 +134,34 @@ export default function App() {
     api.setGapless(gapless).catch(() => {});
   }, [gapless]);
 
+  // 交叉淡化：本地记忆，启动时同步给播放引擎
+  useEffect(() => {
+    api.setCrossfade(crossfade, crossfadeSecs).catch(() => {});
+  }, [crossfade, crossfadeSecs]);
+
+  // 两者互斥：开一个就把另一个关掉（含本地记忆，两边状态一致）
   const changeGapless = (on: boolean) => {
     localStorage.setItem("localplayer.gapless", on ? "1" : "0");
     setGapless(on);
+    if (on) {
+      localStorage.setItem("localplayer.crossfade", "0");
+      setCrossfade(false);
+    }
+  };
+
+  const changeCrossfade = (on: boolean) => {
+    localStorage.setItem("localplayer.crossfade", on ? "1" : "0");
+    setCrossfade(on);
+    if (on) {
+      localStorage.setItem("localplayer.gapless", "0");
+      setGapless(false);
+    }
+  };
+
+  const changeCrossfadeSecs = (secs: number) => {
+    const s = Math.min(12, Math.max(1, Math.round(secs)));
+    localStorage.setItem("localplayer.crossfadeSecs", String(s));
+    setCrossfadeSecs(s);
   };
 
   // 空格键播放/暂停
@@ -489,6 +521,10 @@ export default function App() {
         onToggleMute={() => player.setVolume(volumePct > 0 ? 0 : lastVolumeRef.current)}
         gapless={gapless}
         onGaplessChange={changeGapless}
+        crossfade={crossfade}
+        crossfadeSecs={crossfadeSecs}
+        onCrossfadeChange={changeCrossfade}
+        onCrossfadeSecsChange={changeCrossfadeSecs}
       />
       {draggingTracks && playlists.length > 0 && (
         <PlaylistDropOverlay playlists={playlists} onAdd={actions.addIdsToPlaylist} />
