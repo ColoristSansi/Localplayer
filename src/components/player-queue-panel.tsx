@@ -3,9 +3,11 @@ import { Cover } from "@/components/cover";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Slider } from "@/components/ui/slider";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { Player } from "@/hooks/use-player";
-import { coverSrc, type QueueTrack } from "@/lib/api";
+import { api, coverSrc, type QueueTrack } from "@/lib/api";
 import { formatTime } from "@/lib/format";
+import { activeLineIndex, parseLyrics } from "@/lib/lyrics";
 import { cn } from "@/lib/utils";
 import {
   IconPause,
@@ -73,6 +75,85 @@ interface PlayerQueuePanelProps {
   player: Player;
 }
 
+function LyricsPanel({
+  trackId,
+  positionMs,
+  onSeek,
+}: {
+  trackId: number | null;
+  positionMs: number;
+  onSeek: (ms: number) => void;
+}) {
+  const [raw, setRaw] = useState<string | null>(null);
+  const activeRef = useRef<HTMLDivElement | null>(null);
+
+  // 切歌时重新读取歌词（只按曲目 id 取，路径由后端从曲库解析）
+  useEffect(() => {
+    let cancelled = false;
+    setRaw(null);
+    if (trackId == null) return;
+    api
+      .lyrics(trackId)
+      .then((text) => {
+        if (!cancelled) setRaw(text);
+      })
+      .catch(() => {
+        if (!cancelled) setRaw(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [trackId]);
+
+  const lines = useMemo(() => (raw ? parseLyrics(raw) : []), [raw]);
+  const active = useMemo(() => activeLineIndex(lines, positionMs), [lines, positionMs]);
+  const timed = lines.length > 0 && lines[0].time >= 0;
+
+  // 当前行随 300ms 播放快照居中；暂停时行不变，不会滚动
+  useEffect(() => {
+    if (active < 0) return;
+    activeRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [active]);
+
+  if (trackId == null) {
+    return (
+      <div className="px-3 py-6 text-center text-[11px] text-muted-foreground">未在播放</div>
+    );
+  }
+  if (lines.length === 0) {
+    return (
+      <div className="px-3 py-6 text-center text-[11px] leading-relaxed text-muted-foreground">
+        未找到歌词：同目录同名 .lrc 文件
+      </div>
+    );
+  }
+
+  return (
+    <ScrollArea className="min-h-0 flex-1">
+      <div className="space-y-1.5 px-4 py-3">
+        {lines.map((line, i) => (
+          <div
+            key={`${line.time}-${i}`}
+            ref={i === active ? activeRef : undefined}
+            onClick={timed ? () => onSeek(line.time) : undefined}
+            className={cn(
+              "text-center text-xs leading-relaxed transition-colors",
+              timed && "cursor-pointer hover:text-foreground",
+              i === active
+                ? "font-medium text-brand"
+                : timed
+                  ? "text-muted-foreground"
+                  : "text-foreground/80",
+            )}
+          >
+            {line.text}
+          </div>
+        ))}
+      </div>
+    </ScrollArea>
+  );
+}
+
 export function PlayerQueuePanel({ player }: PlayerQueuePanelProps) {
   const snap = player.snap;
   const current = snap?.current ?? null;
@@ -92,6 +173,7 @@ export function PlayerQueuePanel({ player }: PlayerQueuePanelProps) {
   pctRef.current = pct;
 
   const [seekPreview, setSeekPreview] = useState<number | null>(null);
+  const [tab, setTab] = useState<"queue" | "lyrics">("queue");
 
   const position = seekPreview ?? snap?.position_ms ?? 0;
   const hasQueue = queue.length > 0;
@@ -233,66 +315,87 @@ export function PlayerQueuePanel({ player }: PlayerQueuePanelProps) {
   const queueSection = (
     <>
       <div className="flex shrink-0 items-center justify-between px-3 py-1.5">
-        <span className="text-[11px] text-muted-foreground">播放队列 · {queue.length} 首</span>
-        <Button
-          size="xs"
-          variant="ghost"
-          className="h-6 px-2 text-[11px]"
-          disabled={!hasQueue}
-          onClick={player.queueClear}
+        <ToggleGroup
+          type="single"
+          value={tab}
+          onValueChange={(v) => v && setTab(v as "queue" | "lyrics")}
+          variant="outline"
+          size="sm"
+          className="h-6"
+          aria-label="播放面板内容"
         >
-          清空
-        </Button>
+          <ToggleGroupItem value="queue" className="h-6 px-2 text-[11px]">
+            队列 · {queue.length}
+          </ToggleGroupItem>
+          <ToggleGroupItem value="lyrics" className="h-6 px-2 text-[11px]">
+            歌词
+          </ToggleGroupItem>
+        </ToggleGroup>
+        {tab === "queue" && (
+          <Button
+            size="xs"
+            variant="ghost"
+            className="h-6 px-2 text-[11px]"
+            disabled={!hasQueue}
+            onClick={player.queueClear}
+          >
+            清空
+          </Button>
+        )}
       </div>
 
-      <ScrollArea className="min-h-0 flex-1">
-        <div className="space-y-0.5 px-2 pb-2">
-          {queue.map((t, i) => (
-            <div
-              key={`${i}-${t.id}`}
-              ref={i === currentIndex ? currentItemRef : undefined}
-              onDoubleClick={() => player.queueJump(i)}
-              className={cn(
-                "group flex cursor-default items-center gap-2 rounded px-1.5 py-0.5 transition-colors",
-                i === currentIndex ? "bg-accent/70" : "hover:bg-accent/35",
-              )}
-            >
-              <Cover cover={t.cover} name={t.title} className="size-7 rounded" />
-              <div className="min-w-0 flex-1">
-                <div
-                  className={cn(
-                    "truncate text-xs",
-                    i === currentIndex && (playing ? "text-brand" : "text-brand/70"),
-                  )}
-                >
-                  {t.title}
-                </div>
-                <div className="truncate text-[11px] text-muted-foreground">{t.artist}</div>
-              </div>
-              <span className="text-[10px] tabular-nums text-muted-foreground">
-                {formatTime(t.duration_ms)}
-              </span>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                className="size-5 opacity-0 group-hover:opacity-100"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  player.queueRemove(i);
-                }}
-                aria-label="从队列移除"
+      {tab === "queue" ? (
+        <ScrollArea className="min-h-0 flex-1">
+          <div className="space-y-0.5 px-2 pb-2">
+            {queue.map((t, i) => (
+              <div
+                key={`${i}-${t.id}`}
+                ref={i === currentIndex ? currentItemRef : undefined}
+                onDoubleClick={() => player.queueJump(i)}
+                className={cn(
+                  "group flex cursor-default items-center gap-2 rounded px-1.5 py-0.5 transition-colors",
+                  i === currentIndex ? "bg-accent/70" : "hover:bg-accent/35",
+                )}
               >
-                <X />
-              </Button>
-            </div>
-          ))}
-          {queue.length === 0 && (
-            <div className="px-2 py-6 text-center text-[11px] text-muted-foreground">
-              队列为空
-            </div>
-          )}
-        </div>
-      </ScrollArea>
+                <Cover cover={t.cover} name={t.title} className="size-7 rounded" />
+                <div className="min-w-0 flex-1">
+                  <div
+                    className={cn(
+                      "truncate text-xs",
+                      i === currentIndex && (playing ? "text-brand" : "text-brand/70"),
+                    )}
+                  >
+                    {t.title}
+                  </div>
+                  <div className="truncate text-[11px] text-muted-foreground">{t.artist}</div>
+                </div>
+                <span className="text-[10px] tabular-nums text-muted-foreground">
+                  {formatTime(t.duration_ms)}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  className="size-5 opacity-0 group-hover:opacity-100"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    player.queueRemove(i);
+                  }}
+                  aria-label="从队列移除"
+                >
+                  <X />
+                </Button>
+              </div>
+            ))}
+            {queue.length === 0 && (
+              <div className="px-2 py-6 text-center text-[11px] text-muted-foreground">
+                队列为空
+              </div>
+            )}
+          </div>
+        </ScrollArea>
+      ) : (
+        <LyricsPanel trackId={current?.id ?? null} positionMs={position} onSeek={player.seek} />
+      )}
     </>
   );
 

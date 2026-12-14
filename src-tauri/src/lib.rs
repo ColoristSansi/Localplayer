@@ -1,8 +1,9 @@
 mod db;
+mod lyrics;
 mod player;
 mod scan;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -98,6 +99,19 @@ fn reveal_in_explorer(path: String) -> Result<(), String> {
         let _ = path;
     }
     Ok(())
+}
+
+// ---------- 歌词 ----------
+
+/// 只接受曲库中的曲目 id，路径由数据库给出，不接受前端传任意路径。
+#[tauri::command]
+fn track_lyrics(state: State<'_, AppState>, id: i64) -> Result<Option<String>, String> {
+    let conn = ok(db::connect(&state.db_path))?;
+    let tracks = ok(db::tracks_by_ids(&conn, &[id]))?;
+    let Some(track) = tracks.first() else {
+        return Ok(None);
+    };
+    Ok(lyrics::read_for_audio(Path::new(&track.path)))
 }
 
 fn spawn_scan(app: &AppHandle, state: &AppState) {
@@ -415,6 +429,7 @@ pub fn run() {
             rescan,
             is_scanning,
             reveal_in_explorer,
+            track_lyrics,
             player_state,
             play_queue,
             play_shuffled,

@@ -11,11 +11,13 @@ import {
 import { api, type PlaylistSummary, type Track } from "@/lib/api";
 import { formatTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { Play } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Play, ChevronDown, ChevronUp } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 /** 跨列表拖拽的曲目 id 载荷（JSON 数组） */
 export const TRACK_DRAG_MIME = "application/x-localplayer-tracks";
+
+type SortKey = "title" | "artist" | "album" | "genre";
 
 interface TrackListProps {
   tracks: Track[];
@@ -33,6 +35,8 @@ interface TrackListProps {
   showArtist?: boolean;
   showAlbum?: boolean;
   showGenre?: boolean;
+  /** 显示可排序表头（仅视图级排序，不持久化） */
+  sortable?: boolean;
   emptyText?: string;
 }
 
@@ -51,9 +55,11 @@ export function TrackList({
   showArtist = true,
   showAlbum = true,
   showGenre = false,
+  sortable = false,
   emptyText = "没有曲目",
 }: TrackListProps) {
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
+  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 } | null>(null);
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
   const anchorIdRef = useRef<number | null>(null);
@@ -86,6 +92,27 @@ export function TrackList({
     return () => cancelAnimationFrame(raf);
   }, [currentId]);
 
+  // 视图级排序：同值按原索引稳定兜底；切换视图即重置（组件随之卸载）
+  const rows = useMemo(() => {
+    if (!sort) return tracks;
+    return tracks
+      .map((track, index) => ({ track, index }))
+      .sort((a, b) => {
+        const diff =
+          a.track[sort.key].localeCompare(b.track[sort.key], "zh-CN", {
+            numeric: true,
+            sensitivity: "base",
+          }) * sort.dir;
+        return diff || a.index - b.index;
+      })
+      .map(({ track }) => track);
+  }, [tracks, sort]);
+
+  const toggleSort = (key: SortKey) =>
+    setSort((s) =>
+      s?.key === key ? (s.dir === 1 ? { key, dir: -1 } : null) : { key, dir: 1 },
+    );
+
   if (tracks.length === 0) {
     return <div className="py-12 text-center text-xs text-muted-foreground">{emptyText}</div>;
   }
@@ -101,15 +128,22 @@ export function TrackList({
           : "grid-cols-[28px_minmax(0,1fr)_44px]",
   );
 
+  const sortColumns: Array<{ key: SortKey; label: string; show: boolean }> = [
+    { key: "title", label: "标题", show: true },
+    { key: "artist", label: "艺术家", show: showArtist },
+    { key: "album", label: "专辑", show: showAlbum },
+    { key: "genre", label: "流派", show: showGenre },
+  ];
+
   const rowClick = (e: React.MouseEvent, index: number) => {
-    const id = tracks[index].id;
+    const id = rows[index].id;
     const anchorIndex =
       anchorIdRef.current == null
         ? -1
-        : tracks.findIndex((t) => t.id === anchorIdRef.current);
+        : rows.findIndex((t) => t.id === anchorIdRef.current);
     if (e.shiftKey && anchorIndex >= 0) {
       const [a, b] = [anchorIndex, index].sort((x, y) => x - y);
-      setSelected(new Set(tracks.slice(a, b + 1).map((t) => t.id)));
+      setSelected(new Set(rows.slice(a, b + 1).map((t) => t.id)));
     } else if (e.ctrlKey || e.metaKey) {
       const next = new Set(selectedRef.current);
       if (next.has(id)) next.delete(id);
@@ -130,7 +164,7 @@ export function TrackList({
     }
     const index = Number(el.dataset.rowIndex);
     menuIndexRef.current = index;
-    const id = tracks[index].id;
+    const id = rows[index].id;
     if (!selectedRef.current.has(id)) {
       const next = new Set([id]);
       selectedRef.current = next;
@@ -139,16 +173,40 @@ export function TrackList({
     }
   };
 
-  const pickSelected = () => tracks.filter((t) => selectedRef.current.has(t.id));
-  const menuTarget = menuIndexRef.current >= 0 ? tracks[menuIndexRef.current] : null;
+  const pickSelected = () => rows.filter((t) => selectedRef.current.has(t.id));
+  const menuTarget = menuIndexRef.current >= 0 ? rows[menuIndexRef.current] : null;
 
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
         <div className="min-w-0" onContextMenu={rowContextMenu}>
+          {sortable && (
+            <div className={cn(cols, "text-[11px] text-muted-foreground")}>
+              <span />
+              {sortColumns
+                .filter((c) => c.show)
+                .map((c) => (
+                  <button
+                    key={c.key}
+                    type="button"
+                    onClick={() => toggleSort(c.key)}
+                    className="flex min-w-0 cursor-pointer items-center gap-0.5 text-left select-none hover:text-foreground"
+                  >
+                    <span className="truncate">{c.label}</span>
+                    {sort?.key === c.key &&
+                      (sort.dir === 1 ? (
+                        <ChevronUp className="size-3 shrink-0" />
+                      ) : (
+                        <ChevronDown className="size-3 shrink-0" />
+                      ))}
+                  </button>
+                ))}
+              <span />
+            </div>
+          )}
           {/* shortcut: 未虚拟化，上万首时首次渲染会偏慢，量级再大时引入虚拟滚动 */}
           <div>
-            {tracks.map((t, i) => {
+            {rows.map((t, i) => {
               const isCurrent = currentId != null && t.id === currentId;
               return (
                 <div
@@ -160,7 +218,7 @@ export function TrackList({
                     if (onReorder) dragFromRef.current = i;
                     // 选中多行时整组拖拽，未选中的行只带自己
                     const ids = selectedRef.current.has(t.id)
-                      ? tracks.filter((x) => selectedRef.current.has(x.id)).map((x) => x.id)
+                      ? rows.filter((x) => selectedRef.current.has(x.id)).map((x) => x.id)
                       : [t.id];
                     e.dataTransfer.effectAllowed = "copyMove";
                     e.dataTransfer.setData(TRACK_DRAG_MIME, JSON.stringify(ids));
@@ -188,7 +246,7 @@ export function TrackList({
                     !selected.has(t.id) && "hover:bg-accent/35",
                   )}
                   onClick={(e) => rowClick(e, i)}
-                  onDoubleClick={() => onPlay(tracks, i)}
+                  onDoubleClick={() => onPlay(rows, i)}
                 >
                   <div className="flex items-center justify-end">
                     {isCurrent ? (

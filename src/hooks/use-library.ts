@@ -59,9 +59,12 @@ export function useLibrary() {
           if ("error" in p && p.error) {
             toast.error(`扫描失败：${p.error}`);
           } else {
+            const notes: string[] = [];
+            if (p.skipped) notes.push(`${p.skipped} 个 Opus 文件已跳过`);
+            if (p.errors.length) notes.push(`${p.errors.length} 个文件解析失败，已跳过`);
             toast.success(
               `扫描完成：新增 ${p.added}，更新 ${p.updated}，移除 ${p.removed}`,
-              { description: p.errors.length ? `${p.errors.length} 个文件解析失败，已跳过` : undefined },
+              { description: notes.length ? notes.join("；") : undefined },
             );
           }
         }),

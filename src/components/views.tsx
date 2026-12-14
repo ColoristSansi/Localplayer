@@ -129,6 +129,7 @@ export function TracksView({ tracks, currentId, playing, actions }: ListProps & 
         playlists={actions.playlists}
         onAddToPlaylist={actions.addToPlaylist}
         showGenre
+        sortable
       />
     </div>
   );
@@ -277,6 +278,7 @@ export function ArtistDetailView({
         </div>
       )}
       <TrackList
+        key={artist.name}
         tracks={artist.tracks}
         currentId={currentId}
         playing={playing}
@@ -284,6 +286,7 @@ export function ArtistDetailView({
         onEnqueue={actions.enqueue}
         playlists={actions.playlists}
         onAddToPlaylist={actions.addToPlaylist}
+        sortable
       />
     </div>
   );
@@ -343,6 +346,7 @@ export function GenreDetailView({
         <PlayButtons tracks={genre.tracks} actions={actions} />
       </div>
       <TrackList
+        key={genre.name}
         tracks={genre.tracks}
         currentId={currentId}
         playing={playing}
@@ -351,6 +355,7 @@ export function GenreDetailView({
         playlists={actions.playlists}
         onAddToPlaylist={actions.addToPlaylist}
         showAlbum
+        sortable
       />
     </div>
   );
@@ -411,6 +416,7 @@ export function SearchView({
             playlists={actions.playlists}
             onAddToPlaylist={actions.addToPlaylist}
             showGenre
+            sortable
           />
         </section>
       )}

@@ -71,6 +71,7 @@ export interface ScanSummary {
   updated: number;
   removed: number;
   total: number;
+  skipped: number;
   errors: string[];
 }
 
@@ -99,6 +100,7 @@ export const api = {
   rescan: () => invoke<void>("rescan"),
   isScanning: () => invoke<boolean>("is_scanning"),
   reveal: (path: string) => invoke<void>("reveal_in_explorer", { path }),
+  lyrics: (id: number) => invoke<string | null>("track_lyrics", { id }),
 
   state: () => invoke<PlayerSnapshot>("player_state"),
   playQueue: (ids: number[], start: number) => invoke<void>("play_queue", { ids, start }),

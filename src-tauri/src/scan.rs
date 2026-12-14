@@ -7,11 +7,19 @@ use std::fs;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
+use symphonia::core::codecs::CODEC_TYPE_OPUS;
+use symphonia::core::formats::FormatOptions;
+use symphonia::core::io::MediaSourceStream;
+use symphonia::core::meta::MetadataOptions;
+use symphonia::core::probe::Hint;
 use walkdir::WalkDir;
 
 pub const SUPPORTED_EXTS: &[&str] = &[
     "mp3", "flac", "m4a", "mp4", "aac", "alac", "wav", "ogg", "oga", "aif", "aiff", "caf",
 ];
+
+/// 可能承载 Opus 的容器；其余格式不探测，避免每次扫描都多开文件。
+const CODEC_PROBE_EXTS: &[&str] = &["ogg", "oga", "m4a", "mp4", "caf"];
 
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct ScanSummary {
@@ -19,6 +27,7 @@ pub struct ScanSummary {
     pub updated: i64,
     pub removed: i64,
     pub total: u64,
+    pub skipped: u64,
     pub errors: Vec<String>,
 }
 
@@ -71,8 +80,15 @@ pub fn scan(
                 .unwrap_or(0);
             let size = md.len() as i64;
             summary.total += 1;
-            seen.insert(p.clone());
             let unchanged = matches!(existing.get(&p), Some((em, es)) if *em == mtime && *es == size);
+            // 未变化的 ogg 也要探测，确保旧版本误入库的 Opus 条目在重扫时被清理
+            let probe = !unchanged || matches!(ext.as_str(), "ogg" | "oga");
+            if probe && is_opus(path, &ext) {
+                // 不加入 seen：重扫时旧的 Opus 曲目会按清理逻辑移除
+                summary.skipped += 1;
+                continue;
+            }
+            seen.insert(p.clone());
             if !unchanged {
                 match parse_and_store(&conn, covers_dir, &p, mtime, size) {
                     Ok(is_new) => {
@@ -113,6 +129,32 @@ pub fn scan(
 
     on_progress(summary.total, total_files);
     Ok(summary)
+}
+
+/// 用 Symphonia 探测容器里的实际编解码器：Ogg 里套 Opus 的文件不会被入库
+/// （rodio/symphonia 能识别但解不了 Opus，入库后只会播放失败）。
+fn is_opus(path: &Path, ext: &str) -> bool {
+    if !CODEC_PROBE_EXTS.contains(&ext) {
+        return false;
+    }
+    let Ok(file) = fs::File::open(path) else {
+        return false;
+    };
+    let mss = MediaSourceStream::new(Box::new(file), Default::default());
+    let mut hint = Hint::new();
+    hint.with_extension(ext);
+    let Ok(probed) = symphonia::default::get_probe().format(
+        &hint,
+        mss,
+        &FormatOptions::default(),
+        &MetadataOptions::default(),
+    ) else {
+        return false;
+    };
+    probed
+        .format
+        .default_track()
+        .is_some_and(|track| track.codec_params.codec == CODEC_TYPE_OPUS)
 }
 
 fn count_files(folders: &[String]) -> u64 {
@@ -363,6 +405,120 @@ mod tests {
         std::fs::remove_file(&song).unwrap();
         let s4 = scan(&db_path, &covers, |_, _| {}).unwrap();
         assert_eq!(s4.removed, 1);
+        let conn = db::connect(&db_path).unwrap();
+        assert!(db::list_tracks(&conn).unwrap().is_empty());
+    }
+
+    fn ogg_crc(buf: &[u8]) -> u32 {
+        let mut crc = 0u32;
+        for &b in buf {
+            crc ^= u32::from(b) << 24;
+            for _ in 0..8 {
+                crc = if crc & 0x8000_0000 != 0 {
+                    (crc << 1) ^ 0x04c1_1db7
+                } else {
+                    crc << 1
+                };
+            }
+        }
+        crc
+    }
+
+    fn ogg_page(header_type: u8, seq: u32, packet: &[u8]) -> Vec<u8> {
+        let mut page = Vec::new();
+        page.extend_from_slice(b"OggS");
+        page.push(0); // 版本
+        page.push(header_type);
+        page.extend_from_slice(&0u64.to_le_bytes()); // granule
+        page.extend_from_slice(&1u32.to_le_bytes()); // serial
+        page.extend_from_slice(&seq.to_le_bytes());
+        page.extend_from_slice(&[0; 4]); // crc 占位
+        if packet.is_empty() {
+            page.push(0);
+        } else {
+            page.push(1); // page_segments
+            page.push(packet.len() as u8);
+            page.extend_from_slice(packet);
+        }
+        let crc = ogg_crc(&page);
+        page[22..26].copy_from_slice(&crc.to_le_bytes());
+        page
+    }
+
+    /// 最小可被 Symphonia 探测的 Ogg Opus 文件
+    fn opus_sample() -> Vec<u8> {
+        // OpusHead：标识 + 版本 + 声道 + preskip + 采样率 + 增益 + 声道映射
+        let mut head = b"OpusHead".to_vec();
+        head.extend_from_slice(&[1, 2, 0x38, 0x01, 0x80, 0xbb, 0, 0, 0, 0, 0]);
+        // OpusTags：标识 + 空 vendor + 0 条注释
+        let mut tags = b"OpusTags".to_vec();
+        tags.extend_from_slice(&[0; 8]);
+        let mut bytes = ogg_page(0x02, 0, &head);
+        bytes.extend(ogg_page(0, 1, &tags));
+        bytes.extend(ogg_page(0, 2, &[0x00])); // 一个最小音频包，探测需要
+        bytes.extend(ogg_page(0x04, 3, &[]));
+        bytes
+    }
+
+    #[test]
+    fn opus_codec_is_detected() {
+        let tmp = tempfile::tempdir().unwrap();
+        let opus = tmp.path().join("song.ogg");
+        fs::write(&opus, opus_sample()).unwrap();
+        assert!(is_opus(&opus, "ogg"));
+
+        let garbage = tmp.path().join("garbage.ogg");
+        fs::write(&garbage, b"OggS not really audio").unwrap();
+        assert!(!is_opus(&garbage, "ogg"));
+        // 不在探测范围内的容器不打开文件
+        assert!(!is_opus(&garbage, "mp3"));
+    }
+
+    #[test]
+    fn scan_skips_opus_and_removes_stale_entry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let music = tmp.path().join("music");
+        let covers = tmp.path().join("covers");
+        std::fs::create_dir_all(&music).unwrap();
+        let song = music.join("song.ogg");
+        fs::write(&song, opus_sample()).unwrap();
+        let db_path = tmp.path().join("test.db");
+
+        db::init(&db_path).unwrap();
+        {
+            let conn = db::connect(&db_path).unwrap();
+            db::add_folder(&conn, music.to_str().unwrap()).unwrap();
+            // 模拟旧版本误入库的 Opus 条目：mtime/size 与文件一致，属于「未变化」
+            let md = fs::metadata(&song).unwrap();
+            let mtime = md
+                .modified()
+                .unwrap()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs() as i64;
+            db::upsert_track(
+                &conn,
+                song.to_str().unwrap(),
+                "song",
+                "artist",
+                "album",
+                "artist",
+                "genre",
+                None,
+                None,
+                1000,
+                None,
+                mtime,
+                md.len() as i64,
+                0,
+            )
+            .unwrap();
+        }
+
+        let summary = scan(&db_path, &covers, |_, _| {}).unwrap();
+        assert_eq!(summary.skipped, 1);
+        assert_eq!(summary.added, 0);
+        assert_eq!(summary.removed, 1);
         let conn = db::connect(&db_path).unwrap();
         assert!(db::list_tracks(&conn).unwrap().is_empty());
     }
