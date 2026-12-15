@@ -13,7 +13,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { api, type LyricsCandidate, type QueueTrack } from "@/lib/api";
 import { formatTime } from "@/lib/format";
-import { lyricMetadata, parseLyrics, type LyricLine } from "@/lib/lyrics";
+import { firstTimeOrderConflict, lyricMetadata, mapLyricTimes, parseLyrics, type LyricLine } from "@/lib/lyrics";
 import { cn } from "@/lib/utils";
 import { Loader2, Plus, RotateCcw, Search, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -42,6 +42,10 @@ function normalizeEditable(parsed: LyricLine[]): EditableLine[] {
 function toEditable(raw: string | null): EditableLine[] {
   if (!raw) return [];
   return normalizeEditable(parseLyrics(raw, { keepUntimed: true }));
+}
+
+function editableText(lines: EditableLine[]): string {
+  return lines.map((line) => line.text).join("\n");
 }
 
 function formatLrcTime(ms: number | null): string {
@@ -84,6 +88,7 @@ export function LyricsEditorDialog({
   onSaved,
 }: LyricsEditorDialogProps) {
   const [lines, setLines] = useState<EditableLine[]>(() => toEditable(initialText));
+  const [textDraft, setTextDraft] = useState<string>(() => editableText(lines));
   const [metadata, setMetadata] = useState<string[]>(initialMetadata);
   const [mode, setMode] = useState<"text" | "sync">("text");
   const [cursor, setCursor] = useState(0);
@@ -108,13 +113,25 @@ export function LyricsEditorDialog({
 
   const syncMode = mode === "sync";
   const embedded = supportsEmbedded(track.path);
-  const tapped = lines.filter((line) => line.time != null).length;
-  const untimedCount = lines.length - tapped;
   const playbackMatches = playbackTrackId === track.id;
+  // 纯文本模式不改 lines，编辑的内容先留在 textDraft；切到对轴或保存时再按文本映射时间
+  const mappedTextLines = useMemo(
+    () => (mode === "text" ? mapLyricTimes(lines, textDraft) : []),
+    [mode, lines, textDraft],
+  );
+  const conflictIndex = useMemo(
+    () => (mode === "text" ? firstTimeOrderConflict(mappedTextLines) : -1),
+    [mode, mappedTextLines],
+  );
+  const tapped = lines.filter((line) => line.time != null).length;
+  const totalLines = syncMode ? lines.length : mappedTextLines.length;
+  const untimedCount = (syncMode ? lines : mappedTextLines).filter(
+    (line) => line.time == null,
+  ).length;
 
   const validation = useMemo(() => {
-    if (!lines.length) return "还没有歌词行";
     if (mode === "sync") {
+      if (!lines.length) return "还没有歌词行";
       let last = -1;
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
@@ -125,11 +142,12 @@ export function LyricsEditorDialog({
       }
       return null;
     }
-    for (let i = 0; i < lines.length; i++) {
-      if (!lines[i].text.trim()) return `第 ${i + 1} 行歌词为空`;
+    if (!mappedTextLines.length) return "还没有歌词行";
+    if (conflictIndex >= 0) {
+      return `第 ${conflictIndex + 1} 行保留的时间不晚于前一行，保存已停用：请调整文本顺序或切到「对轴」修改时间`;
     }
     return null;
-  }, [lines, mode]);
+  }, [lines, mode, mappedTextLines, conflictIndex]);
 
   const updateLine = (index: number, text: string) => {
     const next = linesRef.current.map((line, i) =>
@@ -253,17 +271,29 @@ export function LyricsEditorDialog({
     if (next === mode) return;
     if (next === "sync") {
       if (!playbackMatches) return;
-      const first = linesRef.current.findIndex((line) => line.time == null);
+      const mapped = mapLyricTimes(linesRef.current, textDraft).map((line) => ({
+        id: nextEditableId++,
+        time: line.time,
+        text: line.text,
+      }));
+      linesRef.current = mapped;
+      setLines(mapped);
+      const first = mapped.findIndex((line) => line.time == null);
       cursorRef.current = first >= 0 ? first : 0;
       undoRef.current = [];
       setCursor(first >= 0 ? first : 0);
       setUndo([]);
       setHint(null);
+      setConfirming(false);
+      setPasting(false);
       setMode("sync");
       requestAnimationFrame(() => containerRef.current?.focus());
     } else {
+      setTextDraft(editableText(linesRef.current));
       setMode("text");
       setHint(null);
+      setConfirming(false);
+      setPasting(false);
     }
   };
 
@@ -286,8 +316,12 @@ export function LyricsEditorDialog({
   };
 
   useEffect(() => {
-    if (!playbackMatches) setMode("text");
-  }, [playbackMatches]);
+    if (!playbackMatches && mode === "sync") {
+      setTextDraft(editableText(linesRef.current));
+      setMode("text");
+      setPasting(false);
+    }
+  }, [playbackMatches, mode]);
 
   const tapRef = useRef(tap);
   tapRef.current = tap;
@@ -315,6 +349,7 @@ export function LyricsEditorDialog({
     setLines(parsed);
     setMetadata(lyricMetadata(pasteText));
     linesRef.current = parsed;
+    setTextDraft(editableText(parsed));
     cursorRef.current = 0;
     undoRef.current = [];
     setCursor(0);
@@ -338,7 +373,8 @@ export function LyricsEditorDialog({
     if (validation || saving) return;
     setSaving(true);
     try {
-      const payload = lines.map((line) => ({
+      const saveLines = syncMode ? lines : mappedTextLines;
+      const payload = saveLines.map((line) => ({
         time: line.time ?? -1,
         text: line.text.trim(),
       }));
@@ -407,27 +443,25 @@ export function LyricsEditorDialog({
               <Button size="xs" variant="outline" onClick={undoLast} disabled={!undo.length}>
                 <RotateCcw /> 撤销打点
               </Button>
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  setPasting(true);
+                  setHint(null);
+                }}
+              >
+                粘贴歌词
+              </Button>
+              <span
+                className="ml-auto text-[11px] tabular-nums text-muted-foreground"
+                aria-live="polite"
+              >
+                已打点 {tapped} / {lines.length}
+                {cursor < lines.length && ` · 下一行第 ${cursor + 1} 行`}
+              </span>
             </>
           )}
-          <Button
-            size="xs"
-            variant="outline"
-            onClick={() => {
-              setMode("text");
-              setPasting(true);
-              setHint(null);
-            }}
-          >
-            粘贴歌词
-          </Button>
-          <span
-            className="ml-auto text-[11px] tabular-nums text-muted-foreground"
-            aria-live="polite"
-          >
-            {syncMode
-              ? `已打点 ${tapped} / ${lines.length}${cursor < lines.length ? ` · 下一行第 ${cursor + 1} 行` : ""}`
-              : `共 ${lines.length} 行 · 未对轴 ${untimedCount} 行`}
-          </span>
         </div>
 
         {!playbackMatches && (
@@ -448,9 +482,14 @@ export function LyricsEditorDialog({
             {hint}
           </div>
         )}
-        {!syncMode && lines.length > 0 && untimedCount > 0 && (
+        {!syncMode && conflictIndex >= 0 && (
+          <div className="rounded-md border border-destructive/40 bg-destructive/5 px-2.5 py-2 text-[11px] leading-relaxed text-destructive">
+            保留的时间戳与新文本顺序冲突（第 {conflictIndex + 1} 行不晚于前一行），保存已停用。请调整文本顺序，或切到「对轴」修改时间。
+          </div>
+        )}
+        {!syncMode && mappedTextLines.length > 0 && untimedCount > 0 && (
           <div className="rounded-md border border-border bg-accent/30 px-2.5 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
-            有 {untimedCount} 行未对轴（行尾标为「未对轴」）。保存时保留各行现有时间，未对轴行不带时间；需要同步显示请切到「对轴」打点。
+            有 {untimedCount} 行未对轴。保存时保留各行现有时间，未对轴行不带时间；需要同步显示请切到「对轴」打点。
           </div>
         )}
         {syncMode && lines.length > 0 && tapped === 0 && (
@@ -484,23 +523,23 @@ export function LyricsEditorDialog({
           </div>
         )}
 
-        <ScrollArea className="h-[46vh] rounded-md border">
-          <div
-            ref={containerRef}
-            tabIndex={-1}
-            role="group"
-            className="space-y-1 p-2 outline-none"
-            aria-label="歌词行编辑器"
-          >
-            {lines.map((line, i) => (
-              <div
-                key={line.id}
-                className={cn(
-                  "group flex items-center gap-1.5 rounded px-1 py-0.5",
-                  syncMode && i === cursor && "bg-brand/10 ring-1 ring-brand/40",
-                )}
-              >
-                {syncMode && (
+        {syncMode ? (
+          <ScrollArea className="h-[46vh] rounded-md border">
+            <div
+              ref={containerRef}
+              tabIndex={-1}
+              role="group"
+              className="space-y-1 p-2 outline-none"
+              aria-label="歌词行编辑器"
+            >
+              {lines.map((line, i) => (
+                <div
+                  key={line.id}
+                  className={cn(
+                    "group flex items-center gap-1.5 rounded px-1 py-0.5",
+                    i === cursor && "bg-brand/10 ring-1 ring-brand/40",
+                  )}
+                >
                   <span
                     className={cn(
                       "w-[62px] shrink-0 font-mono text-[10px] tabular-nums",
@@ -510,57 +549,66 @@ export function LyricsEditorDialog({
                   >
                     {line.time == null ? "" : formatLrcTime(line.time)}
                   </span>
-                )}
-                <Input
-                  value={line.text}
-                  onChange={(e) => updateLine(i, e.target.value)}
-                  placeholder="歌词文本"
-                  className="h-7 flex-1 text-xs"
-                  aria-label={`第 ${i + 1} 行歌词`}
-                />
-                {!syncMode && (
-                  <span
-                    className={cn(
-                      "w-10 shrink-0 text-right text-[10px]",
-                      line.time == null ? "text-muted-foreground" : "",
-                    )}
+                  <Input
+                    value={line.text}
+                    onChange={(e) => updateLine(i, e.target.value)}
+                    placeholder="歌词文本"
+                    className="h-7 flex-1 text-xs"
+                    aria-label={`第 ${i + 1} 行歌词`}
+                  />
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    onClick={() => insertLine(i + 1)}
+                    aria-label={`在第 ${i + 1} 行后插入`}
                   >
-                    {line.time == null ? "未对轴" : ""}
-                  </span>
-                )}
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  onClick={() => insertLine(i + 1)}
-                  aria-label={`在第 ${i + 1} 行后插入`}
-                >
-                  <Plus />
-                </Button>
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  onClick={() => removeLine(i)}
-                  aria-label={`删除第 ${i + 1} 行`}
-                >
-                  <Trash2 />
-                </Button>
-              </div>
-            ))}
-            {lines.length === 0 && (
-              <div className="px-1 py-6 text-center text-[11px] leading-relaxed text-muted-foreground">
-                还没有歌词行。点下方「添加行」从空白开始，或「粘贴歌词」载入现成文本。
-              </div>
-            )}
-            <Button
-              size="xs"
-              variant="outline"
-              className="mt-1"
-              onClick={() => insertLine(lines.length)}
+                    <Plus />
+                  </Button>
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    onClick={() => removeLine(i)}
+                    aria-label={`删除第 ${i + 1} 行`}
+                  >
+                    <Trash2 />
+                  </Button>
+                </div>
+              ))}
+              {lines.length === 0 && (
+                <div className="px-1 py-6 text-center text-[11px] leading-relaxed text-muted-foreground">
+                  还没有歌词行。点下方「添加行」从空白开始，或「粘贴歌词」载入现成文本。
+                </div>
+              )}
+              <Button
+                size="xs"
+                variant="outline"
+                className="mt-1"
+                onClick={() => insertLine(lines.length)}
+              >
+                <Plus /> 添加行
+              </Button>
+            </div>
+          </ScrollArea>
+        ) : (
+          <div className="space-y-1">
+            <textarea
+              value={textDraft}
+              onChange={(e) => {
+                setTextDraft(e.target.value);
+                setDirty(true);
+              }}
+              placeholder="一行一句输入歌词，空行会被忽略；可直接粘贴整篇歌词"
+              aria-label="歌词文本"
+              className="h-[46vh] w-full resize-none rounded-md border border-input bg-transparent p-2 text-xs leading-relaxed outline-none focus-visible:border-ring"
+            />
+            <div
+              className="text-right text-[11px] tabular-nums text-muted-foreground"
+              aria-live="polite"
             >
-              <Plus /> 添加行
-            </Button>
+              共 {mappedTextLines.length} 行 · 未对轴 {untimedCount} 行
+            </div>
           </div>
-        </ScrollArea>
+        )}
 
         {confirming && (
           <div className="rounded-md border border-destructive/40 bg-destructive/5 px-2.5 py-2 text-[11px] leading-relaxed">
@@ -617,7 +665,7 @@ export function LyricsEditorDialog({
                 {validation ??
                   (syncMode
                     ? `共 ${lines.length} 行，时间戳递增`
-                    : `共 ${lines.length} 行，保存时保留各行现有时间，未对轴行不带时间`)}
+                    : `共 ${totalLines} 行，保存时保留各行现有时间，未对轴行不带时间`)}
               </span>
               <Button variant="secondary" size="sm" onClick={requestClose}>
                 取消
