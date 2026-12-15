@@ -124,7 +124,6 @@ function LyricsPanel({
 
   const lines = useMemo(() => (raw ? parseLyrics(raw) : []), [raw]);
   const active = useMemo(() => activeLineIndex(lines, positionMs), [lines, positionMs]);
-  const timed = lines.length > 0 && lines[0].time >= 0;
 
   // 当前行随 300ms 播放快照居中；暂停时行不变，不会滚动
   useEffect(() => {
@@ -172,13 +171,13 @@ function LyricsPanel({
               <div
                 key={`${line.time}-${i}`}
                 ref={i === active ? activeRef : undefined}
-                onClick={timed ? () => onSeek(line.time) : undefined}
+                onClick={line.time >= 0 ? () => onSeek(line.time) : undefined}
                 className={cn(
                   "text-center text-xs leading-relaxed transition-colors",
-                  timed && "cursor-pointer hover:text-foreground",
+                  line.time >= 0 && "cursor-pointer hover:text-foreground",
                   i === active
                     ? "font-medium text-brand"
-                    : timed
+                    : line.time >= 0
                       ? "text-muted-foreground"
                       : "text-foreground/80",
                 )}

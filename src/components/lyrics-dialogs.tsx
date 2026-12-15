@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { api, type LyricsCandidate, type QueueTrack } from "@/lib/api";
 import { formatTime } from "@/lib/format";
 import { lyricMetadata, parseLyrics, type LyricLine } from "@/lib/lyrics";
@@ -84,7 +85,7 @@ export function LyricsEditorDialog({
 }: LyricsEditorDialogProps) {
   const [lines, setLines] = useState<EditableLine[]>(() => toEditable(initialText));
   const [metadata, setMetadata] = useState<string[]>(initialMetadata);
-  const [tapMode, setTapMode] = useState(false);
+  const [mode, setMode] = useState<"text" | "sync">("text");
   const [cursor, setCursor] = useState(0);
   const [undo, setUndo] = useState<{ index: number; prev: number | null }[]>([]);
   const [hint, setHint] = useState<string | null>(null);
@@ -105,23 +106,30 @@ export function LyricsEditorDialog({
   const tapBusyRef = useRef(false);
   const restartingRef = useRef(false);
 
+  const syncMode = mode === "sync";
   const embedded = supportsEmbedded(track.path);
   const tapped = lines.filter((line) => line.time != null).length;
-  const untimed = lines.length > 0 && tapped === 0;
+  const untimedCount = lines.length - tapped;
   const playbackMatches = playbackTrackId === track.id;
 
   const validation = useMemo(() => {
     if (!lines.length) return "还没有歌词行";
-    let last = -1;
+    if (mode === "sync") {
+      let last = -1;
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (line.time == null) return `第 ${i + 1} 行还没有时间戳`;
+        if (line.time <= last) return "时间戳必须逐行递增";
+        if (!line.text.trim()) return `第 ${i + 1} 行歌词为空`;
+        last = line.time;
+      }
+      return null;
+    }
     for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      if (line.time == null) return `第 ${i + 1} 行还没有时间戳`;
-      if (line.time <= last) return "时间戳必须逐行递增";
-      if (!line.text.trim()) return `第 ${i + 1} 行歌词为空`;
-      last = line.time;
+      if (!lines[i].text.trim()) return `第 ${i + 1} 行歌词为空`;
     }
     return null;
-  }, [lines]);
+  }, [lines, mode]);
 
   const updateLine = (index: number, text: string) => {
     const next = linesRef.current.map((line, i) =>
@@ -228,7 +236,7 @@ export function LyricsEditorDialog({
       undoRef.current = [];
       setCursor(0);
       setUndo([]);
-      setTapMode(true);
+      setMode("sync");
       setConfirming(false);
       setClosePrompt(false);
       setHint(null);
@@ -240,25 +248,23 @@ export function LyricsEditorDialog({
     }
   };
 
-  const startTap = () => {
-    if (!playbackMatches) {
-      setHint("当前播放已切到其他曲目，切回本曲目后才能对轴");
-      return;
+  // 切到对轴模式只显示时间戳并准备打点，不 seek、不改变播放状态
+  const switchMode = (next: "text" | "sync") => {
+    if (next === mode) return;
+    if (next === "sync") {
+      if (!playbackMatches) return;
+      const first = linesRef.current.findIndex((line) => line.time == null);
+      cursorRef.current = first >= 0 ? first : 0;
+      undoRef.current = [];
+      setCursor(first >= 0 ? first : 0);
+      setUndo([]);
+      setHint(null);
+      setMode("sync");
+      requestAnimationFrame(() => containerRef.current?.focus());
+    } else {
+      setMode("text");
+      setHint(null);
     }
-    if (tapMode) {
-      void restartFromStart();
-      return;
-    }
-    const first = linesRef.current.findIndex((line) => line.time == null);
-    cursorRef.current = first >= 0 ? first : 0;
-    undoRef.current = [];
-    setCursor(first >= 0 ? first : 0);
-    setUndo([]);
-    setHint(null);
-    setTapMode(true);
-    setConfirming(false);
-    setClosePrompt(false);
-    requestAnimationFrame(() => containerRef.current?.focus());
   };
 
   const undoLast = () => {
@@ -280,14 +286,14 @@ export function LyricsEditorDialog({
   };
 
   useEffect(() => {
-    if (!playbackMatches) setTapMode(false);
+    if (!playbackMatches) setMode("text");
   }, [playbackMatches]);
 
   const tapRef = useRef(tap);
   tapRef.current = tap;
 
   useEffect(() => {
-    if (!tapMode) return;
+    if (!syncMode) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.code !== "Space" || e.repeat) return;
       const target = e.target as HTMLElement | null;
@@ -298,7 +304,7 @@ export function LyricsEditorDialog({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [tapMode]);
+  }, [syncMode]);
 
   const loadPasted = () => {
     const parsed = normalizeEditable(parseLyrics(pasteText, { keepUntimed: true }));
@@ -313,7 +319,7 @@ export function LyricsEditorDialog({
     undoRef.current = [];
     setCursor(0);
     setUndo([]);
-    setTapMode(false);
+    setMode("text");
     setPasting(false);
     setHint(null);
     setDirty(true);
@@ -333,7 +339,7 @@ export function LyricsEditorDialog({
     setSaving(true);
     try {
       const payload = lines.map((line) => ({
-        time: line.time as number,
+        time: line.time ?? -1,
         text: line.text.trim(),
       }));
       const result = await api.saveLyrics(track.id, payload, writeTag, metadata);
@@ -363,27 +369,51 @@ export function LyricsEditorDialog({
           <DialogTitle>编辑歌词 · {track.title}</DialogTitle>
           <DialogDescription>
             {notice ? `${notice}。` : ""}
-            调整文本或从空白/粘贴开始，再用播放时空格逐行打点。
+            纯文本模式只改歌词文本；切到「对轴」后显示时间戳，播放中按空格逐行打点。
           </DialogDescription>
         </DialogHeader>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <Button
-            size="xs"
+          <ToggleGroup
+            type="single"
+            value={mode}
+            onValueChange={(v) => v && switchMode(v as "text" | "sync")}
             variant="outline"
-            onClick={startTap}
-            disabled={!playbackMatches}
+            size="sm"
+            className="h-6"
+            aria-label="编辑模式"
           >
-            {tapMode ? "重新对轴" : "对轴"}
-          </Button>
-          <Button size="xs" variant="outline" onClick={undoLast} disabled={!undo.length}>
-            <RotateCcw /> 撤销打点
-          </Button>
+            <ToggleGroupItem value="text" className="h-6 px-2 text-[11px]">
+              纯文本
+            </ToggleGroupItem>
+            <ToggleGroupItem
+              value="sync"
+              className="h-6 px-2 text-[11px]"
+              disabled={!playbackMatches}
+            >
+              对轴
+            </ToggleGroupItem>
+          </ToggleGroup>
+          {syncMode && (
+            <>
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => void restartFromStart()}
+                disabled={!playbackMatches}
+              >
+                重新对轴
+              </Button>
+              <Button size="xs" variant="outline" onClick={undoLast} disabled={!undo.length}>
+                <RotateCcw /> 撤销打点
+              </Button>
+            </>
+          )}
           <Button
             size="xs"
             variant="outline"
             onClick={() => {
-              setTapMode(false);
+              setMode("text");
               setPasting(true);
               setHint(null);
             }}
@@ -394,8 +424,9 @@ export function LyricsEditorDialog({
             className="ml-auto text-[11px] tabular-nums text-muted-foreground"
             aria-live="polite"
           >
-            已打点 {tapped} / {lines.length}
-            {tapMode && cursor < lines.length && ` · 下一行第 ${cursor + 1} 行`}
+            {syncMode
+              ? `已打点 ${tapped} / ${lines.length}${cursor < lines.length ? ` · 下一行第 ${cursor + 1} 行` : ""}`
+              : `共 ${lines.length} 行 · 未对轴 ${untimedCount} 行`}
           </span>
         </div>
 
@@ -405,10 +436,11 @@ export function LyricsEditorDialog({
           </div>
         )}
 
-        {tapMode && (
+        {syncMode && (
           <div className="rounded-md border border-brand/40 bg-brand/10 px-2.5 py-1.5 text-[11px] leading-relaxed">
             播放中按空格给第 {Math.min(cursor + 1, lines.length)} 行记录当前播放位置；按
-            「撤销打点」回退上一处。当前播放位置 {formatTime(positionMs)}。
+            「撤销打点」回退上一处，「重新对轴」回到开头重新打点。当前播放位置{" "}
+            {formatTime(positionMs)}。
           </div>
         )}
         {hint && (
@@ -416,9 +448,14 @@ export function LyricsEditorDialog({
             {hint}
           </div>
         )}
-        {untimed && (
+        {!syncMode && lines.length > 0 && untimedCount > 0 && (
           <div className="rounded-md border border-border bg-accent/30 px-2.5 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
-            这份歌词没有时间戳。点「对轴」后播放，用空格逐行记录时间后再保存。
+            有 {untimedCount} 行未对轴（行尾标为「未对轴」）。保存时保留各行现有时间，未对轴行不带时间；需要同步显示请切到「对轴」打点。
+          </div>
+        )}
+        {syncMode && lines.length > 0 && tapped === 0 && (
+          <div className="rounded-md border border-border bg-accent/30 px-2.5 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
+            这份歌词还没有时间戳。播放时按空格逐行记录时间后再保存。
           </div>
         )}
         {metadata.length > 0 && (
@@ -460,18 +497,20 @@ export function LyricsEditorDialog({
                 key={line.id}
                 className={cn(
                   "group flex items-center gap-1.5 rounded px-1 py-0.5",
-                  tapMode && i === cursor && "bg-brand/10 ring-1 ring-brand/40",
+                  syncMode && i === cursor && "bg-brand/10 ring-1 ring-brand/40",
                 )}
               >
-                <span
-                  className={cn(
-                    "w-[62px] shrink-0 font-mono text-[10px] tabular-nums",
-                    line.time == null ? "text-muted-foreground" : "text-foreground/80",
-                    tapMode && i === cursor && "text-brand",
-                  )}
-                >
-                  {formatLrcTime(line.time)}
-                </span>
+                {syncMode && (
+                  <span
+                    className={cn(
+                      "w-[62px] shrink-0 font-mono text-[10px] tabular-nums",
+                      line.time == null ? "text-muted-foreground" : "text-foreground/80",
+                      i === cursor && "text-brand",
+                    )}
+                  >
+                    {line.time == null ? "" : formatLrcTime(line.time)}
+                  </span>
+                )}
                 <Input
                   value={line.text}
                   onChange={(e) => updateLine(i, e.target.value)}
@@ -479,6 +518,16 @@ export function LyricsEditorDialog({
                   className="h-7 flex-1 text-xs"
                   aria-label={`第 ${i + 1} 行歌词`}
                 />
+                {!syncMode && (
+                  <span
+                    className={cn(
+                      "w-10 shrink-0 text-right text-[10px]",
+                      line.time == null ? "text-muted-foreground" : "",
+                    )}
+                  >
+                    {line.time == null ? "未对轴" : ""}
+                  </span>
+                )}
                 <Button
                   size="icon-xs"
                   variant="ghost"
@@ -565,7 +614,10 @@ export function LyricsEditorDialog({
           ) : (
             <>
               <span className="mr-auto text-[11px] text-muted-foreground">
-                {validation ?? `共 ${lines.length} 行，时间戳递增`}
+                {validation ??
+                  (syncMode
+                    ? `共 ${lines.length} 行，时间戳递增`
+                    : `共 ${lines.length} 行，保存时保留各行现有时间，未对轴行不带时间`)}
               </span>
               <Button variant="secondary" size="sm" onClick={requestClose}>
                 取消

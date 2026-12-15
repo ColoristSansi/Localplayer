@@ -80,7 +80,7 @@ export interface ScanProgress {
   total: number;
 }
 
-/** 编辑器提交的一行，time 为毫秒 */
+/** 编辑器提交的一行，time 为毫秒；-1 表示无时间戳（混合/纯文本保存） */
 export interface NewLyricLine {
   time: number;
   text: string;

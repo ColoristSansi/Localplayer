@@ -57,14 +57,16 @@ fn decode(bytes: &[u8]) -> String {
 
 // ---------- 保存 ----------
 
-/// 编辑器提交的一行：`time` 为毫秒。
+/// 编辑器提交的一行：`time` 为毫秒；`time < 0` 表示无时间戳（纯文本保存）。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct LyricLine {
     pub time: i64,
     pub text: String,
 }
 
-/// 序列化为 `[mm:ss.xx]文本`，并校验时间严格递增。毫秒截断到 10ms。
+/// 序列化为 LRC（支持混合格式）：带时间戳的行输出 `[mm:ss.xx]文本`，毫秒截断到 10ms，
+/// 且这些行之间时间必须严格递增（无时间戳行不参与递增校验）；无时间戳的行（`time < 0`）
+/// 输出纯 `文本`；全部行都无时间戳时即为纯文本。空行与换行会被拒绝。
 /// 最前面保留原 `.lrc` 的元数据行（`[ti:]`、`[offset:]` 等）。
 pub fn serialize_lrc_with_header(lines: &[LyricLine], header: &[String]) -> Result<String, String> {
     if lines.is_empty() {
@@ -93,12 +95,6 @@ pub fn serialize_lrc_with_header(lines: &[LyricLine], header: &[String]) -> Resu
     }
     let mut last = -1i64;
     for (i, line) in lines.iter().enumerate() {
-        if line.time < 0 {
-            return Err(format!("第 {} 行没有时间戳", i + 1));
-        }
-        if line.time <= last {
-            return Err("时间戳必须逐行递增".into());
-        }
         let text = line.text.trim();
         if text.is_empty() {
             return Err(format!("第 {} 行歌词为空", i + 1));
@@ -106,15 +102,23 @@ pub fn serialize_lrc_with_header(lines: &[LyricLine], header: &[String]) -> Resu
         if text.contains('\n') || text.contains('\r') {
             return Err(format!("第 {} 行包含换行", i + 1));
         }
-        last = line.time;
-        let cs = line.time / 10;
-        out.push_str(&format!(
-            "[{:02}:{:02}.{:02}]{}\n",
-            cs / 6000,
-            (cs / 100) % 60,
-            cs % 100,
-            text
-        ));
+        if line.time < 0 {
+            out.push_str(text);
+            out.push('\n');
+        } else {
+            if line.time <= last {
+                return Err("时间戳必须逐行递增".into());
+            }
+            last = line.time;
+            let cs = line.time / 10;
+            out.push_str(&format!(
+                "[{:02}:{:02}.{:02}]{}\n",
+                cs / 6000,
+                (cs / 100) % 60,
+                cs % 100,
+                text
+            ));
+        }
     }
     Ok(out)
 }
@@ -297,15 +301,101 @@ mod tests {
     #[test]
     fn rejects_invalid_lyric_lines() {
         assert!(serialize_lrc_with_header(&[], &[]).is_err());
-        let negative = vec![LyricLine { time: -1, text: "x".into() }];
-        assert!(serialize_lrc_with_header(&negative, &[]).is_err());
         let repeated = vec![
             LyricLine { time: 10, text: "a".into() },
             LyricLine { time: 10, text: "b".into() },
         ];
         assert!(serialize_lrc_with_header(&repeated, &[]).is_err());
+        let out_of_order_mixed = vec![
+            LyricLine { time: 5_000, text: "a".into() },
+            LyricLine { time: -1, text: "无时间".into() },
+            LyricLine { time: 1_000, text: "b".into() },
+        ];
+        assert!(serialize_lrc_with_header(&out_of_order_mixed, &[]).is_err());
         let empty = vec![LyricLine { time: 10, text: "  ".into() }];
         assert!(serialize_lrc_with_header(&empty, &[]).is_err());
+        let empty_untimed = vec![
+            LyricLine { time: 1_000, text: "a".into() },
+            LyricLine { time: -1, text: " ".into() },
+        ];
+        assert!(serialize_lrc_with_header(&empty_untimed, &[]).is_err());
+    }
+
+    #[test]
+    fn serializes_mixed_lyrics() {
+        let lines = vec![
+            LyricLine { time: 0, text: "第一行".into() },
+            LyricLine { time: -1, text: "无时间行".into() },
+            LyricLine { time: 5_000, text: " 第二行 ".into() },
+            LyricLine { time: -1, text: "结尾无时间".into() },
+        ];
+        let header = vec!["[ti:歌名]".to_string()];
+        assert_eq!(
+            serialize_lrc_with_header(&lines, &header).unwrap(),
+            "[ti:歌名]\n[00:00.00]第一行\n无时间行\n[00:05.00]第二行\n结尾无时间\n"
+        );
+        // 无时间行插在带时间行之间不影响递增校验
+        assert_eq!(
+            serialize_lrc_with_header(&lines, &[]).unwrap(),
+            "[00:00.00]第一行\n无时间行\n[00:05.00]第二行\n结尾无时间\n"
+        );
+    }
+
+    #[test]
+    fn mixed_sidecar_reads_back() {
+        let (_dir, audio) = temp_audio("flac", b"");
+        let lines = vec![
+            LyricLine { time: 1_000, text: "有时间".into() },
+            LyricLine { time: -1, text: "无时间".into() },
+            LyricLine { time: 3_250, text: "又一行".into() },
+        ];
+        let text = serialize_lrc_with_header(&lines, &[]).unwrap();
+        write_sidecar(&audio, &text).unwrap();
+        assert_eq!(
+            fs::read_to_string(audio.with_extension("lrc")).unwrap(),
+            "[00:01.00]有时间\n无时间\n[00:03.25]又一行\n"
+        );
+        assert_eq!(
+            read_for_audio(&audio).as_deref(),
+            Some("[00:01.00]有时间\n无时间\n[00:03.25]又一行\n")
+        );
+    }
+
+    #[test]
+    fn serializes_untimed_lyrics_as_plain_text() {
+        let lines = vec![
+            LyricLine { time: -1, text: "第一行".into() },
+            LyricLine { time: -1, text: " 第二行 ".into() },
+        ];
+        assert_eq!(
+            serialize_lrc_with_header(&lines, &[]).unwrap(),
+            "第一行\n第二行\n"
+        );
+        let header = vec!["[ti:歌名]".to_string(), "[offset:500]".to_string()];
+        assert_eq!(
+            serialize_lrc_with_header(&lines, &header).unwrap(),
+            "[ti:歌名]\n[offset:500]\n第一行\n第二行\n"
+        );
+        let empty = vec![LyricLine { time: -1, text: "  ".into() }];
+        assert!(serialize_lrc_with_header(&empty, &[]).is_err());
+        let multiline = vec![LyricLine { time: -1, text: "a\nb".into() }];
+        assert!(serialize_lrc_with_header(&multiline, &[]).is_err());
+    }
+
+    #[test]
+    fn plain_text_sidecar_reads_back() {
+        let (_dir, audio) = temp_audio("flac", b"");
+        let lines = vec![
+            LyricLine { time: -1, text: "没有时间戳".into() },
+            LyricLine { time: -1, text: "第二行".into() },
+        ];
+        let text = serialize_lrc_with_header(&lines, &[]).unwrap();
+        write_sidecar(&audio, &text).unwrap();
+        assert_eq!(
+            fs::read_to_string(audio.with_extension("lrc")).unwrap(),
+            "没有时间戳\n第二行\n"
+        );
+        assert_eq!(read_for_audio(&audio).as_deref(), Some("没有时间戳\n第二行\n"));
     }
 
     #[test]

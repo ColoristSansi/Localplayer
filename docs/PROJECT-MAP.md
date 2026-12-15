@@ -94,7 +94,7 @@ Localplayer/
 | `src/index.css` | Tailwind v4 引入；九套静态配色令牌（`:root`/`.dark` 为经典灰阶，另有 8 套 `[data-theme=...]`）；第十套「自定义」由 `lib/color.ts` 运行时生成并注入 `<style>`；颗粒、光晕、磨砂变量与动画 |
 | `src/components/top-bar.tsx` | 顶栏：五个导航项、折叠搜索框（占位文案随当前详情页变化）、扫描进度、设置按钮、窗口最小化/最大化/关闭、空白区拖拽窗口 |
 | `src/components/player-queue-panel.tsx` | 左列播放控制台：大封面（光晕 + `BrandCover` 回退）、进度条、传输控制（随机/循环/上一首/下一首）、「队列 / 歌词」切换（歌词跟随播放高亮、自动滚动、点行跳转、编辑/下载入口）；列宽与播放区占比可拖拽并记忆 |
-| `src/components/lyrics-dialogs.tsx` | 歌词编辑器（改文本、插入/删除行、粘贴、空格逐行对轴与撤销、保存前校验、写标签确认）与歌词下载搜索对话框（预填曲目字段、候选来源/时长/同步标记、选中载入编辑器） |
+| `src/components/lyrics-dialogs.tsx` | 歌词编辑器（同一对话框「纯文本 / 对轴」双模式共享状态：默认纯文本只改文本并隐藏时间戳、标出未对轴行；对轴模式显示时间戳列、未对轴行时间列留空、空格逐行打点与撤销、重新对轴、可改文本与增删行；纯文本按行保留各自时间混合保存、对轴保持严格递增校验，写标签确认）与歌词下载搜索对话框（预填曲目字段、候选来源/时长/同步标记、选中载入编辑器并停在纯文本模式） |
 | `src/components/views.tsx` | 全部内容视图：全部音乐、专辑网格与详情、艺术家网格与详情、流派网格与详情、播放列表列表与详情、搜索结果、空曲库引导；定义 `ViewActions` 动作契约；四个详情页共用顶栏搜索词就地过滤（专辑/艺术家/流派过滤时隐藏封面分组，播放列表保留时长汇总与批量移除/复制/移动）；`PlaylistDropOverlay` 在拖拽时浮出可投放的播放列表 |
 | `src/components/track-list.tsx` | 通用曲目行列表：多选（Ctrl/Shift）、右键菜单（播放、加入播放队列、加入播放列表、资源管理器定位）、播放列表内拖拽排序、跨列表拖拽载荷（`TRACK_DRAG_MIME`）、选中变化回调、当前曲目自动滚入视区；`sortable` 时显示可排序表头（标题/艺术家/专辑/流派，视图级不持久化，切视图或切换艺术家/流派详情即重置） |
 | `src/components/playlist-dialogs.tsx` | `NewPlaylistDialog`（新建播放列表）、`AddTracksDialog`（搜索并多选添加曲目，已存在项置灰）、`CopyMoveDialog`（复制/移动到其他播放列表）、`DeletePlaylistDialog`（删除确认） |
@@ -113,7 +113,7 @@ Localplayer/
 | `src/lib/library.ts` | 专辑/艺术家/流派分组与全局搜索（纯前端派生，不落库） |
 | `src/lib/color.ts` | 自定义配色推导：主色 → 深浅两套令牌、令牌清单 `TOKEN_KEYS`、CSS 变量文本生成 |
 | `src/lib/format.ts` | 毫秒 → `m:ss` |
-| `src/lib/lyrics.ts` | LRC 解析（多时间戳、元数据行忽略、无时间戳平铺）与当前行计算 |
+| `src/lib/lyrics.ts` | LRC 解析（多时间戳、元数据行忽略、无时间戳平铺、混合文件按文件顺序保留全部行）与当前行计算（跳过无时间行，取时间不超过播放位置的带时间行） |
 | `src/lib/utils.ts` | 重导出 `cn` |
 
 ### 3.1 视图 → 入口对照
@@ -144,7 +144,7 @@ Localplayer/
 | `src-tauri/src/player.rs` | 播放引擎：播放状态机（队列、顺序、索引、循环、随机、音量、进度）、rodio 解码与出声（同一混音器上的 A/B 两个 `Player`）、自动切歌、顺序播放时的无缝播放预挂（实验开关，见 ADR-0010）、自动切歌的交叉淡化（开关与 1–12 秒时长，见 ADR-0011）、SMTC 系统媒体控制、会话持久化与恢复 |
 | `src-tauri/src/db.rs` | SQLite：建表、曲目/音乐文件夹/播放列表 CRUD、`kv` 读写、WAL 模式 |
 | `src-tauri/src/scan.rs` | 扫描：遍历音乐文件夹、扩展名白名单、lofty 读标签与内嵌封面、封面落盘、GBK 乱码修复、时长探测、Symphonia 编解码器探测（跳过 Opus）、增量比对与失效清理、进度回调 |
-| `src-tauri/src/lyrics.rs` | 歌词：同目录同名 `.lrc` 优先（UTF-8 → GBK），缺失回退音频标签内嵌歌词（ID3v2 USLT / Vorbis LYRICS / MP4 ©lyr）；LRC 序列化与时间校验；写 `.lrc`；写标签走「临时副本 → 读回校验 → 原子替换」 |
+| `src-tauri/src/lyrics.rs` | 歌词：同目录同名 `.lrc` 优先（UTF-8 → GBK），缺失回退音频标签内嵌歌词（ID3v2 USLT / Vorbis LYRICS / MP4 ©lyr）；LRC 序列化（支持混合：带时间行校验严格递增并写 `[mm:ss.xx]`，无时间行写纯文本）；写 `.lrc`；写标签走「临时副本 → 读回校验 → 原子替换」 |
 | `src-tauri/src/lyrics_online.rs` | 唯一联网模块：LRCLIB 公开搜索（只取同步歌词）、网易云非官方搜索与歌词接口；固定端点、10 秒超时、解析与错误文案；不做批量抓取 |
 
 职责边界：
@@ -170,7 +170,7 @@ Localplayer/
 | `is_scanning` | `api.isScanning` | 扫描中标志，供前端轮询兜底 |
 | `reveal_in_explorer` | `api.reveal` | 在资源管理器中定位曲目文件 |
 | `track_lyrics` | `api.lyrics` | 按曲目 id 读取歌词：同目录 `.lrc` 优先，缺失回退内嵌歌词（路径只取自曲库，不存在返回 `null`） |
-| `save_lyrics` | `api.saveLyrics` | 校验并序列化歌词行、保留原 `.lrc` 的 `[ti:]`/`[offset:]` 元数据，写同目录 `.lrc`；`writeTag` 为真时再写音频内嵌歌词，分别返回标签写入结果 |
+| `save_lyrics` | `api.saveLyrics` | 校验并序列化歌词行（支持混合：带时间行须严格递增并写时间戳，无时间行写纯文本）、保留原 `.lrc` 的 `[ti:]`/`[offset:]` 元数据，写同目录 `.lrc`；`writeTag` 为真时再写音频内嵌歌词，分别返回标签写入结果 |
 | `search_lyrics` | `api.searchLyrics` | 在线搜索歌词：先 LRCLIB，未命中再网易云；只返回候选，不保存 |
 | `netease_lyrics` | `api.neteaseLyrics` | 按网易云歌曲 id 取 LRC（只用于用户选中的单条结果） |
 | `player_state` | `api.state` | 播放快照：队列、当前曲目、进度、音量、循环、随机 |
@@ -245,7 +245,7 @@ Rust（`db.rs` / `player.rs` / `scan.rs` / `lyrics.rs` / `lyrics_online.rs` / `l
 | `AppInfo` | Rust（`lib.rs`）+ TS | 版本、数据目录、封面目录 |
 | `PlaylistAddResult` | Rust + TS | `playlist_add` / `playlist_move` 的返回值：加入数、跳过数 |
 | `PlaylistSnapshot` | Rust + TS | `delete_playlist` 返回的快照：名称 + 按 `position` 排序的全部路径，供 `restore_playlist` 撤销 |
-| `LyricLine`（Rust）/ `NewLyricLine`（TS） | Rust + TS | `save_lyrics` 的输入行：毫秒时间 + 文本；Rust 校验严格递增后序列化 |
+| `LyricLine`（Rust）/ `NewLyricLine`（TS） | Rust + TS | `save_lyrics` 的输入行：毫秒时间 + 文本（`time = -1` 表示无时间戳）；Rust 对带时间戳的行校验严格递增，无时间戳行原样写文本 |
 | `TagWriteResult` | Rust + TS | 标签写入结果：`written` / `unsupported` / `failed{message}` |
 | `SaveLyricsResult` | Rust + TS | `save_lyrics` 返回：`.lrc` 路径 + 可空的标签写入结果 |
 | `LyricsCandidate` | Rust + TS | 在线歌词候选：来源、id、标题、艺术家、专辑、时长、是否含时间戳（网易云为 `null`）、可空的歌词文本 |
@@ -285,10 +285,10 @@ Rust（`db.rs` / `player.rs` / `scan.rs` / `lyrics.rs` / `lyrics_online.rs` / `l
 ### 7.4 歌词（读取 → 编辑/对轴 → 保存 → 在线下载）
 
 1. **读取**：`PlayerQueuePanel` 的「歌词」页监听当前曲目 id 变化，调用 `api.lyrics(id)`；切歌、保存后都重新读取。`lib.rs` 的 `track_lyrics` 只按 id 查库取路径（`db::tracks_by_ids`），不接受前端传任意路径；`lyrics::read_for_audio` 在同目录找同名 `.lrc`（扩展名/文件名不区分大小写），先按 UTF-8（去 BOM）解码，失败回退 GBK；没有 `.lrc` 时读音频标签内嵌歌词（先 `Lyrics`，再 ID3v2 的 `UnsyncLyrics`）。
-2. **显示**：前端 `lib/lyrics.ts` 解析时间戳（一行多时间戳展开、`[ti:]` 等元数据行忽略），按 300ms 播放快照算当前行并高亮、自动滚动居中；点击行调用 `seek`；无时间戳的歌词全文平铺，无歌词显示空态提示与「编辑 / 下载歌词」入口。
-3. **编辑与对轴**（`lyrics-dialogs.tsx`）：面板「编辑」把当前歌词解析为可编辑行（时间戳 + 文本，无时间戳为 null），可改文本、插入/删除行、从空白添加或粘贴 LRC/纯文本；原 `.lrc` 的元数据行保留但不显示。点「对轴」后播放，空格读取最新 `player_state` 把当前播放位置记到待打点行并前进；「撤销打点」回退上一处；界面显示已打/总行数。打早了也直接覆盖当前行（保存前再校验递增）；「重新对轴」seek 到 0、必要时开始播放，并从第 1 行重新打点。
-4. **保存**：`api.saveLyrics(id, lines, writeTag, header)` → `save_lyrics` 用 `serialize_lrc_with_header` 保留原 `.lrc` 的 `[ti:]`/`[offset:]` 等元数据行并生成 `[mm:ss.xx]`（UTF-8、毫秒截断到 10ms）→ 先写临时文件再替换同目录同名 `.lrc`（已有大小写不同的同名 `.lrc` 则覆盖它）→ 用户确认后 `lyrics::write_embedded` 写标签：只对 lofty 识别出的 MPEG / FLAC / Vorbis / MP4 生效（USLT / LYRICS / ©lyr），其他格式返回 `unsupported`。标签写入先复制到同目录临时文件，在副本上清掉旧的两种歌词键再写入并保存，重新读回校验一致后用 `fs::rename` 替换原文件；失败删除临时文件、原文件不变。结果分 `written / unsupported / failed` 提示，`.lrc` 已写成功时标签失败不影响歌词文件。
-5. **在线下载**：面板「下载歌词」打开搜索对话框，预填当前曲目标题、艺术家、专辑、时长且都可改（改编歌曲找原曲）。`search_lyrics` 在 Rust 侧先查 LRCLIB 公开搜索接口（只保留含 `syncedLyrics` 的非伴奏结果，按时长差排序），未命中再查网易云非官方搜索接口；选中 LRCLIB 候选直接用返回的歌词载入编辑器，选中网易云候选时再调 `netease_lyrics` 取 LRC。全程只有用户点「搜索」/选中时才联网，固定端点、10 秒超时，不上传曲库或其他用户数据；选中后只载入编辑器，不自动保存。失败时提示网络/超时/未找到，用户可改用手动编辑或现有 `.lrc`。
+2. **显示**：前端 `lib/lyrics.ts` 解析时间戳（一行多时间戳展开、`[ti:]` 等元数据行忽略），按 300ms 播放快照算当前行并高亮、自动滚动居中；点击行调用 `seek`；混合文件按文件顺序保留全部行，无时间戳行静态显示、不参与高亮与点击跳转，当前行取「最后一个时间不超过播放位置」的带时间行；纯无时间戳歌词全文平铺，无歌词显示空态提示与「编辑 / 下载歌词」入口。
+3. **编辑与对轴**（`lyrics-dialogs.tsx`）：面板「编辑」或下载歌词选中后打开同一个对话框，默认停在「纯文本」模式：把当前歌词解析为可编辑行（时间戳 + 文本，无时间戳为 null），只显示文本行，可改文本、插入/删除行、从空白添加或粘贴 LRC/纯文本；已有时间戳只隐藏不清除，新行时间为 null，行尾「未对轴」标记与工具栏计数显示未对轴行数。原 `.lrc` 的元数据行保留但不显示。切到「对轴」模式（不 seek、不改变播放）才显示时间戳列（未对轴行时间列留空，打点后填入）并启用空格打点：空格读取最新 `player_state` 把当前播放位置记到待打点行并前进；「撤销打点」回退上一处；界面显示已打/总行数；对轴模式里仍可改文本、加删行；打早了也直接覆盖当前行（保存前再校验递增）；「重新对轴」seek 到 0、必要时开始播放，并从第 1 行重新打点。切歌后编辑窗冻结在原曲目、对轴退回纯文本并禁用「对轴」。
+4. **保存**：`api.saveLyrics(id, lines, writeTag, header)` → `save_lyrics` 用 `serialize_lrc_with_header` 保留原 `.lrc` 的 `[ti:]`/`[offset:]` 等元数据行，并按行序列化混合格式：带时间戳的行生成 `[mm:ss.xx]`（UTF-8、毫秒截断到 10ms）且彼此严格递增，无时间戳行（`time = -1`）写成纯文本行。纯文本模式按行提交各自时间（未对轴行 -1），提示「保存时保留各行现有时间，未对轴行不带时间」；对轴模式在前端要求每行有时间戳且严格递增。→ 先写临时文件再替换同目录同名 `.lrc`（已有大小写不同的同名 `.lrc` 则覆盖它）→ 用户确认后 `lyrics::write_embedded` 写标签：只对 lofty 识别出的 MPEG / FLAC / Vorbis / MP4 生效（USLT / LYRICS / ©lyr），其他格式返回 `unsupported`。标签写入先复制到同目录临时文件，在副本上清掉旧的两种歌词键再写入并保存，重新读回校验一致后用 `fs::rename` 替换原文件；失败删除临时文件、原文件不变。结果分 `written / unsupported / failed` 提示，`.lrc` 已写成功时标签失败不影响歌词文件。
+5. **在线下载**：面板「下载歌词」打开搜索对话框，预填当前曲目标题、艺术家、专辑、时长且都可改（改编歌曲找原曲）。`search_lyrics` 在 Rust 侧先查 LRCLIB 公开搜索接口（只保留含 `syncedLyrics` 的非伴奏结果，按时长差排序），未命中再查网易云非官方搜索接口；选中 LRCLIB 候选直接用返回的歌词载入编辑器，选中网易云候选时再调 `netease_lyrics` 取 LRC。全程只有用户点「搜索」/选中时才联网，固定端点、10 秒超时，不上传曲库或其他用户数据；选中后只载入编辑器（停在纯文本模式），不自动保存。失败时提示网络/超时/未找到，用户可改用手动编辑或现有 `.lrc`。
 
 ## 8. 状态与持久化
 
