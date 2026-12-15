@@ -194,6 +194,33 @@ pub fn upsert_track(
     Ok(())
 }
 
+/// 更新标签编辑改动过的字段与其后的 mtime/size；传 `None` 的字段保持原值。
+#[allow(clippy::too_many_arguments)]
+pub fn update_track_tags(
+    conn: &Connection,
+    id: i64,
+    title: Option<&str>,
+    artist: Option<&str>,
+    album: Option<&str>,
+    album_artist: Option<&str>,
+    genre: Option<&str>,
+    mtime: i64,
+    size: i64,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE tracks SET
+           title = COALESCE(?2, title),
+           artist = COALESCE(?3, artist),
+           album = COALESCE(?4, album),
+           album_artist = COALESCE(?5, album_artist),
+           genre = COALESCE(?6, genre),
+           mtime = ?7, size = ?8
+         WHERE id = ?1",
+        params![id, title, artist, album, album_artist, genre, mtime, size],
+    )?;
+    Ok(())
+}
+
 pub fn delete_tracks(conn: &Connection, ids: &[i64]) -> Result<()> {
     let mut stmt = conn.prepare("DELETE FROM tracks WHERE id = ?1")?;
     for id in ids {
@@ -453,6 +480,29 @@ mod tests {
             .unwrap()
             .collect::<rusqlite::Result<Vec<_>>>()
             .unwrap()
+    }
+
+    #[test]
+    fn update_track_tags_only_changes_given_fields() {
+        let conn = test_conn();
+        conn.execute(
+            "INSERT INTO tracks (path, title, artist, album, album_artist, genre, mtime, size, added_at)
+             VALUES ('a.mp3', '旧标题', '旧艺术家', '旧专辑', '旧专辑艺术家', '旧流派', 10, 20, 0)",
+            [],
+        )
+        .unwrap();
+        let id: i64 = conn
+            .query_row("SELECT id FROM tracks WHERE path = 'a.mp3'", [], |r| r.get(0))
+            .unwrap();
+        update_track_tags(&conn, id, Some("新标题"), None, Some("新专辑"), None, None, 30, 40)
+            .unwrap();
+        let tracks = list_tracks(&conn).unwrap();
+        let t = &tracks[0];
+        assert_eq!(t.title, "新标题");
+        assert_eq!(t.artist, "旧艺术家");
+        assert_eq!(t.album, "新专辑");
+        assert_eq!(t.album_artist, "旧专辑艺术家");
+        assert_eq!(t.genre, "旧流派");
     }
 
     #[test]

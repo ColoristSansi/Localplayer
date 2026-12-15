@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { PlayerQueuePanel } from "@/components/player-queue-panel";
 import { NewPlaylistDialog } from "@/components/playlist-dialogs";
 import { SettingsDialog } from "@/components/settings-dialog";
+import { TagEditDialog } from "@/components/tag-edit-dialog";
 import { TopBar, type NavKind } from "@/components/top-bar";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
@@ -90,6 +91,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [fabOpen, setFabOpen] = useState(false);
   const [newPlaylistTracks, setNewPlaylistTracks] = useState<Track[] | null>(null);
+  const [tagEditTracks, setTagEditTracks] = useState<Track[] | null>(null);
   const [draggingTracks, setDraggingTracks] = useState(false);
 
   const { tracks, folders, scanning, progress, refresh } = library;
@@ -266,6 +268,7 @@ export default function App() {
         );
       },
       addIdsToPlaylist,
+      editTags: (list) => setTagEditTracks(list),
       refreshPlaylists,
       openPlaylist: (id) => navigate({ kind: "playlist", id }),
       openAlbum: (key) => navigate({ kind: "album", key }),
@@ -492,6 +495,14 @@ export default function App() {
           refreshPlaylists();
         }}
       />
+      {tagEditTracks && (
+        <TagEditDialog
+          tracks={tagEditTracks}
+          libraryTracks={tracks}
+          onClose={() => setTagEditTracks(null)}
+          onSaved={refresh}
+        />
+      )}
       <SettingsDialog
         open={settingsOpen}
         onOpenChange={setSettingsOpen}

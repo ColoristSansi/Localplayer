@@ -49,6 +49,7 @@ export interface ViewActions {
   playlists: PlaylistSummary[];
   addToPlaylist: (playlistId: number | null, tracks: Track[]) => void;
   addIdsToPlaylist: (playlistId: number, ids: number[]) => void;
+  editTags: (tracks: Track[]) => void;
   refreshPlaylists: () => void;
   openPlaylist: (id: number) => void;
   openAlbum: (key: string) => void;
@@ -129,6 +130,7 @@ export function TracksView({ tracks, currentId, playing, actions }: ListProps & 
         onEnqueue={actions.enqueue}
         playlists={actions.playlists}
         onAddToPlaylist={actions.addToPlaylist}
+        onEditTags={actions.editTags}
         showGenre
         sortable
       />
@@ -203,6 +205,7 @@ export function AlbumDetailView({
         onEnqueue={actions.enqueue}
         playlists={actions.playlists}
         onAddToPlaylist={actions.addToPlaylist}
+        onEditTags={actions.editTags}
         showArtist={false}
         showAlbum={false}
         emptyText={q ? "没有匹配的曲目" : "没有曲目"}
@@ -295,6 +298,7 @@ export function ArtistDetailView({
         onEnqueue={actions.enqueue}
         playlists={actions.playlists}
         onAddToPlaylist={actions.addToPlaylist}
+        onEditTags={actions.editTags}
         sortable
         emptyText={q ? "没有匹配的曲目" : "没有曲目"}
       />
@@ -369,6 +373,7 @@ export function GenreDetailView({
         onEnqueue={actions.enqueue}
         playlists={actions.playlists}
         onAddToPlaylist={actions.addToPlaylist}
+        onEditTags={actions.editTags}
         showAlbum
         sortable
         emptyText={q ? "没有匹配的曲目" : "没有曲目"}
@@ -431,6 +436,7 @@ export function SearchView({
             onEnqueue={actions.enqueue}
             playlists={actions.playlists}
             onAddToPlaylist={actions.addToPlaylist}
+            onEditTags={actions.editTags}
             showGenre
             sortable
           />
@@ -650,8 +656,9 @@ export function PlaylistDetailView({
       .catch((e) => toast.error(`读取播放列表失败：${e}`));
   }, [playlist.id]);
 
-  useEffect(load, [load]);
-
+  useEffect(() => {
+    load();
+  }, [load, libraryTracks]);
   const list = entries ?? [];
   const cover = list[0]?.cover ?? playlist.cover;
 
@@ -765,6 +772,7 @@ export function PlaylistDetailView({
         onEnqueue={actions.enqueue}
         playlists={actions.playlists}
         onAddToPlaylist={actions.addToPlaylist}
+        onEditTags={actions.editTags}
         onRemoveFromPlaylist={removeTracks}
         onReorder={q ? undefined : reorder}
         onSelectionChange={setSelectedIds}

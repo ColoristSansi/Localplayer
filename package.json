@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "node --test src/lib/lyrics.test.ts",
+    "test": "node --test src/lib/lyrics.test.ts src/lib/tags.test.ts",
     "preview": "vite preview",
     "tauri": "tauri"
   },

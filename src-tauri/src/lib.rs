@@ -3,7 +3,9 @@ mod lyrics;
 mod lyrics_online;
 mod player;
 mod scan;
+mod tags;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -154,6 +156,110 @@ async fn search_lyrics(
 #[tauri::command]
 async fn netease_lyrics(id: i64) -> Result<String, String> {
     lyrics_online::netease_lyric(id).await
+}
+
+// ---------- 标签编辑 ----------
+
+/// 批量写入属性标签。先整批校验（任一文件格式不支持就整批拒绝，不写任何文件），
+/// 再逐首「临时副本 → 读回校验 → 替换原文件」并把成功的曲目同步进曲库；失败逐首报告。
+fn apply_tag_edits(
+    db_path: &Path,
+    edits: Vec<tags::TrackTagEdit>,
+) -> Result<tags::TagEditResult, String> {
+    if edits.is_empty() {
+        return Err("没有可保存的改动".into());
+    }
+    let normalized = edits
+        .into_iter()
+        .map(|e| {
+            let patch = e.patch.normalize()?;
+            if patch.is_empty() {
+                return Err("没有可保存的改动".to_string());
+            }
+            Ok((e.id, patch))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let ids: Vec<i64> = normalized.iter().map(|(id, _)| *id).collect();
+    let conn = ok(db::connect(db_path))?;
+    let tracks = ok(db::tracks_by_ids(&conn, &ids))?;
+    if tracks.len() != ids.len() {
+        return Err("部分曲目已不在曲库中，请刷新后重试".into());
+    }
+    let track_by_id: HashMap<i64, db::Track> = tracks.into_iter().map(|t| (t.id, t)).collect();
+
+    let unsupported: Vec<String> = normalized
+        .iter()
+        .filter_map(|(id, _)| track_by_id.get(id))
+        .filter(|t| {
+            let path = Path::new(&t.path);
+            !tags::is_editable_path(path) || !tags::probe_editable(path)
+        })
+        .map(|t| tags::file_name(Path::new(&t.path)))
+        .collect();
+    if !unsupported.is_empty() {
+        return Err(format!(
+            "以下文件格式不支持写入标签，已取消整批操作，未修改任何文件：\n{}",
+            unsupported.join("\n")
+        ));
+    }
+
+    let mut items = Vec::with_capacity(normalized.len());
+    let (mut succeeded, mut failed) = (0usize, 0usize);
+    for (id, patch) in &normalized {
+        let track = match track_by_id.get(id) {
+            Some(t) => t,
+            None => continue,
+        };
+        let path = Path::new(&track.path);
+        let outcome = match tags::write_tags(path, patch) {
+            tags::TagEditOutcome::Written => match tags::file_meta(path) {
+                Ok((mtime, size)) => {
+                    match db::update_track_tags(
+                        &conn,
+                        track.id,
+                        patch.title.as_deref(),
+                        patch.artist.as_deref(),
+                        patch.album.as_deref(),
+                        patch.album_artist.as_deref(),
+                        patch.genre.as_deref(),
+                        mtime,
+                        size,
+                    ) {
+                        Ok(()) => tags::TagEditOutcome::Written,
+                        Err(e) => tags::TagEditOutcome::Failed {
+                            message: format!("标签已写入文件，但更新曲库失败：{e}"),
+                        },
+                    }
+                }
+                Err(e) => tags::TagEditOutcome::Failed {
+                    message: format!("标签已写入文件，但{e}"),
+                },
+            },
+            other => other,
+        };
+        match &outcome {
+            tags::TagEditOutcome::Written => succeeded += 1,
+            _ => failed += 1,
+        }
+        items.push(tags::TagEditItem {
+            id: track.id,
+            file_name: tags::file_name(path),
+            outcome,
+        });
+    }
+    Ok(tags::TagEditResult {
+        succeeded,
+        failed,
+        items,
+    })
+}
+
+#[tauri::command]
+fn save_track_tags(
+    state: State<'_, AppState>,
+    edits: Vec<tags::TrackTagEdit>,
+) -> Result<tags::TagEditResult, String> {
+    apply_tag_edits(&state.db_path, edits)
 }
 
 fn spawn_scan(app: &AppHandle, state: &AppState) {
@@ -510,8 +616,222 @@ pub fn run() {
             playlist_add,
             playlist_move,
             playlist_remove_entries,
-            playlist_reorder
+            playlist_reorder,
+            save_track_tags
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lofty::config::ParseOptions;
+    use lofty::file::TaggedFile;
+    use lofty::prelude::*;
+
+    fn read_title(path: &Path) -> String {
+        let mut file = std::fs::File::open(path).unwrap();
+        let tagged = TaggedFile::read_from(&mut file, ParseOptions::new()).unwrap();
+        let tag = tagged.primary_tag().or_else(|| tagged.first_tag()).unwrap();
+        tag.title().map(|s| s.into_owned()).unwrap_or_default()
+    }
+
+    fn insert_track(conn: &rusqlite::Connection, path: &Path, title: &str) -> i64 {
+        db::upsert_track(
+            conn,
+            path.to_str().unwrap(),
+            title,
+            "原艺术家",
+            "原专辑",
+            "原专辑艺术家",
+            "原流派",
+            Some(1),
+            Some(1),
+            1000,
+            None,
+            0,
+            0,
+            0,
+        )
+        .unwrap();
+        conn.query_row(
+            "SELECT id FROM tracks WHERE path = ?1",
+            [path.to_str().unwrap()],
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn apply_edits_partial_success_updates_only_written_tracks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("test.db");
+        db::init(&db_path).unwrap();
+        let good = tmp.path().join("good.mp3");
+        let bad = tmp.path().join("bad.mp3");
+        std::fs::write(&good, include_bytes!("../tests/fixtures/tiny.mp3")).unwrap();
+        std::fs::write(&bad, b"broken mp3").unwrap();
+        let bad_before = std::fs::read(&bad).unwrap();
+
+        let conn = db::connect(&db_path).unwrap();
+        let good_id = insert_track(&conn, &good, "旧标题");
+        let bad_id = insert_track(&conn, &bad, "坏标题");
+        drop(conn);
+
+        let result = apply_tag_edits(
+            &db_path,
+            vec![
+                tags::TrackTagEdit {
+                    id: good_id,
+                    patch: tags::TagPatch {
+                        title: Some("新标题".into()),
+                        ..Default::default()
+                    },
+                },
+                tags::TrackTagEdit {
+                    id: bad_id,
+                    patch: tags::TagPatch {
+                        title: Some("不该写入".into()),
+                        ..Default::default()
+                    },
+                },
+            ],
+        )
+        .unwrap();
+        assert_eq!((result.succeeded, result.failed), (1, 1));
+        assert_eq!(result.items.len(), 2);
+        assert!(matches!(
+            result.items[0].outcome,
+            tags::TagEditOutcome::Written
+        ));
+        assert!(matches!(
+            result.items[1].outcome,
+            tags::TagEditOutcome::Failed { .. }
+        ));
+
+        assert_eq!(read_title(&good), "新标题");
+        assert_eq!(std::fs::read(&bad).unwrap(), bad_before, "失败文件保持原状");
+
+        let conn = db::connect(&db_path).unwrap();
+        let tracks = db::list_tracks(&conn).unwrap();
+        let good_row = tracks.iter().find(|t| t.id == good_id).unwrap();
+        assert_eq!(good_row.title, "新标题");
+        assert_eq!(good_row.artist, "原艺术家", "未改字段保持原值");
+        assert_eq!(good_row.album_artist, "原专辑艺术家");
+        let bad_row = tracks.iter().find(|t| t.id == bad_id).unwrap();
+        assert_eq!(bad_row.title, "坏标题", "失败曲目曲库不变");
+
+        let md = std::fs::metadata(&good).unwrap();
+        let (mtime, size): (i64, i64) = conn
+            .query_row(
+                "SELECT mtime, size FROM tracks WHERE id = ?1",
+                [good_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(size, md.len() as i64);
+        let expected_mtime = md
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        assert_eq!(mtime, expected_mtime);
+    }
+
+    #[test]
+    fn apply_edits_rejects_whole_batch_with_unsupported_format() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("test.db");
+        db::init(&db_path).unwrap();
+        let good = tmp.path().join("good.mp3");
+        let wav = tmp.path().join("song.wav");
+        std::fs::write(&good, include_bytes!("../tests/fixtures/tiny.mp3")).unwrap();
+        std::fs::write(&wav, include_bytes!("../tests/fixtures/tiny.wav")).unwrap();
+        let good_before = std::fs::read(&good).unwrap();
+        let wav_before = std::fs::read(&wav).unwrap();
+
+        let conn = db::connect(&db_path).unwrap();
+        let good_id = insert_track(&conn, &good, "旧标题");
+        let wav_id = insert_track(&conn, &wav, "旧 WAV");
+        drop(conn);
+
+        let err = apply_tag_edits(
+            &db_path,
+            vec![
+                tags::TrackTagEdit {
+                    id: good_id,
+                    patch: tags::TagPatch {
+                        title: Some("新标题".into()),
+                        ..Default::default()
+                    },
+                },
+                tags::TrackTagEdit {
+                    id: wav_id,
+                    patch: tags::TagPatch {
+                        title: Some("新 WAV".into()),
+                        ..Default::default()
+                    },
+                },
+            ],
+        )
+        .unwrap_err();
+        assert!(err.contains("song.wav"), "应列出不支持的文件名：{err}");
+        assert_eq!(std::fs::read(&good).unwrap(), good_before, "整批拒绝不写任何文件");
+        assert_eq!(std::fs::read(&wav).unwrap(), wav_before);
+        let conn = db::connect(&db_path).unwrap();
+        let tracks = db::list_tracks(&conn).unwrap();
+        assert_eq!(tracks.iter().find(|t| t.id == good_id).unwrap().title, "旧标题");
+    }
+
+    #[test]
+    fn apply_edits_rejects_invalid_patch_before_writing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("test.db");
+        db::init(&db_path).unwrap();
+        let good = tmp.path().join("good.mp3");
+        std::fs::write(&good, include_bytes!("../tests/fixtures/tiny.mp3")).unwrap();
+        let before = std::fs::read(&good).unwrap();
+        let conn = db::connect(&db_path).unwrap();
+        let id = insert_track(&conn, &good, "旧标题");
+        drop(conn);
+
+        assert!(apply_tag_edits(
+            &db_path,
+            vec![tags::TrackTagEdit {
+                id,
+                patch: tags::TagPatch {
+                    title: Some("   ".into()),
+                    ..Default::default()
+                },
+            }],
+        )
+        .is_err());
+        assert_eq!(std::fs::read(&good).unwrap(), before);
+    }
+
+    #[test]
+    fn tag_result_serializes_to_frontend_shape() {
+        let item = tags::TagEditItem {
+            id: 7,
+            file_name: "a.mp3".into(),
+            outcome: tags::TagEditOutcome::Failed {
+                message: "原因".into(),
+            },
+        };
+        let v = serde_json::to_value(item).unwrap();
+        assert_eq!(v["id"], 7);
+        assert_eq!(v["file_name"], "a.mp3");
+        assert_eq!(v["status"], "failed");
+        assert_eq!(v["message"], "原因");
+        let ok = serde_json::to_value(tags::TagEditItem {
+            id: 8,
+            file_name: "b.flac".into(),
+            outcome: tags::TagEditOutcome::Written,
+        })
+        .unwrap();
+        assert_eq!(ok["status"], "written");
+        assert!(ok.get("message").is_none());
+    }
 }

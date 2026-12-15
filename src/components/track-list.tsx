@@ -28,6 +28,7 @@ interface TrackListProps {
   playlists?: PlaylistSummary[];
   onAddToPlaylist?: (playlistId: number | null, tracks: Track[]) => void;
   onRemoveFromPlaylist?: (tracks: Track[]) => void;
+  onEditTags?: (tracks: Track[]) => void;
   onReorder?: (from: number, to: number) => void;
   onSelectionChange?: (ids: ReadonlySet<number>) => void;
   /** 变化时清空选中（批量移除/移动后由父组件递增） */
@@ -49,6 +50,7 @@ export function TrackList({
   playlists,
   onAddToPlaylist,
   onRemoveFromPlaylist,
+  onEditTags,
   onReorder,
   onSelectionChange,
   selectionVersion,
@@ -325,6 +327,17 @@ export function TrackList({
               ))}
             </ContextMenuSubContent>
           </ContextMenuSub>
+        )}
+        {onEditTags && (
+          <ContextMenuItem
+            disabled={!menuTarget}
+            onClick={() => {
+              const sel = pickSelected();
+              if (sel.length) onEditTags(sel);
+            }}
+          >
+            编辑标签…
+          </ContextMenuItem>
         )}
         {onRemoveFromPlaylist && (
           <ContextMenuItem

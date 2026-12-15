@@ -109,6 +109,27 @@ export interface LyricsCandidate {
   lyrics: string | null;
 }
 
+/** 属性标签编辑：只传用户改动过的字段，未出现的字段保持该曲目原值 */
+export interface TrackTagEdit {
+  id: number;
+  title?: string;
+  artist?: string;
+  album?: string;
+  album_artist?: string;
+  genre?: string;
+}
+
+export type TagEditItem =
+  | { id: number; file_name: string; status: "written" }
+  | { id: number; file_name: string; status: "unsupported" }
+  | { id: number; file_name: string; status: "failed"; message: string };
+
+export interface TagEditResult {
+  succeeded: number;
+  failed: number;
+  items: TagEditItem[];
+}
+
 let coversDir = "";
 export function coverSrc(cover: string | null): string | null {
   if (!cover || !coversDir) return null;
@@ -135,6 +156,8 @@ export const api = {
   searchLyrics: (title: string, artist: string, album: string, durationMs: number) =>
     invoke<LyricsCandidate[]>("search_lyrics", { title, artist, album, durationMs }),
   neteaseLyrics: (id: number) => invoke<string>("netease_lyrics", { id }),
+  saveTrackTags: (edits: TrackTagEdit[]) =>
+    invoke<TagEditResult>("save_track_tags", { edits }),
 
   state: () => invoke<PlayerSnapshot>("player_state"),
   playQueue: (ids: number[], start: number) => invoke<void>("play_queue", { ids, start }),

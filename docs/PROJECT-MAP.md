@@ -13,7 +13,7 @@ Localplayer 是 Windows 桌面端本地音乐播放器：Tauri 2 外壳 + React 
 |------|------|------|
 | `pnpm tauri dev` | 启动开发模式（Vite 1420 + Rust debug） | 首次编译较慢；窗口无边框 |
 | `pnpm build` | 前端类型检查 + 生产构建（`tsc --noEmit && vite build`） | 不启动应用，只验证前端 |
-| `pnpm test` | 前端歌词纯函数测试（`node --test src/lib/lyrics.test.ts`） | 无需额外依赖 |
+| `pnpm test` | 前端纯函数测试（歌词 + 标签文件名解析：`node --test src/lib/lyrics.test.ts src/lib/tags.test.ts`） | 无需额外依赖 |
 | `cd src-tauri && cargo check` | 快速检查 Rust 编译 | 不产出二进制 |
 | `node scripts/drive.mjs eval "<js表达式>"` | 在运行中的应用里执行 JS 并打印结果 | 需 WebView2 远程调试端口 9222（启动方式仓库内未记录，见 §10 未确认项） |
 | `node scripts/drive.mjs shot <输出png>` | 截取应用窗口截图 | 同上 |
@@ -37,6 +37,7 @@ Localplayer/
 │  │  ├─ top-bar.tsx
 │  │  ├─ player-queue-panel.tsx
 │  │  ├─ lyrics-dialogs.tsx
+│  │  ├─ tag-edit-dialog.tsx
 │  │  ├─ views.tsx
 │  │  ├─ track-list.tsx
 │  │  ├─ playlist-dialogs.tsx
@@ -58,6 +59,7 @@ Localplayer/
 │     ├─ color.ts
 │     ├─ format.ts
 │     ├─ lyrics.ts
+│     ├─ tags.ts
 │     └─ utils.ts
 ├─ src-tauri/
 │  ├─ src/
@@ -67,6 +69,7 @@ Localplayer/
 │  │  ├─ db.rs                SQLite 存储
 │  │  ├─ scan.rs              扫描与标签/封面提取、Opus 编解码器探测
 │  │  ├─ lyrics.rs            歌词读取（.lrc → 内嵌标签）、LRC 序列化、侧文件与标签安全写入
+│  │  ├─ tags.rs             属性标签编辑：字段补丁校验、临时副本读写校验替换、支持格式预检
 │  │  └─ lyrics_online.rs     LRCLIB / 网易云歌词搜索与抓取（唯一联网模块）
 │  ├─ tests/fixtures/       歌词标签测试用微型音频（ffmpeg 生成 mp3/flac/m4a/ogg/wav）
 │  ├─ Cargo.toml
@@ -90,14 +93,15 @@ Localplayer/
 
 | 文件 | 职责 |
 |------|------|
-| `src/App.tsx` | 视图状态机（`View` 联合类型）、导航历史、搜索、文件夹选择、右下角悬浮播放组、启动初始化（`initAppInfo()`，失败显示「初始化失败」）；顶栏搜索词在顶层视图走全局搜索、在四个详情页就地过滤（`inDetail`），并决定搜索框占位文案；把 hooks 与视图组件拼成界面；监听曲目拖拽并在左侧浮出播放列表投放面板 |
+| `src/App.tsx` | 视图状态机（`View` 联合类型）、导航历史、搜索、文件夹选择、右下角悬浮播放组、启动初始化（`initAppInfo()`，失败显示「初始化失败」）；顶栏搜索词在顶层视图走全局搜索、在四个详情页就地过滤（`inDetail`），并决定搜索框占位文案；把 hooks 与视图组件拼成界面；监听曲目拖拽并在左侧浮出播放列表投放面板；持有标签编辑目标曲目并渲染 `TagEditDialog`，保存后调用 `use-library` 的 `refresh()` |
 | `src/main.tsx` | React 挂载；`next-themes` 的 `ThemeProvider`（默认深色）、`TooltipProvider`、sonner `Toaster` |
 | `src/index.css` | Tailwind v4 引入；九套静态配色令牌（`:root`/`.dark` 为经典灰阶，另有 8 套 `[data-theme=...]`）；第十套「自定义」由 `lib/color.ts` 运行时生成并注入 `<style>`；颗粒、光晕、磨砂变量与动画 |
 | `src/components/top-bar.tsx` | 顶栏：五个导航项、折叠搜索框（占位文案随当前详情页变化）、扫描进度、设置按钮、窗口最小化/最大化/关闭、空白区拖拽窗口 |
 | `src/components/player-queue-panel.tsx` | 左列播放控制台：大封面（光晕 + `BrandCover` 回退）、进度条、传输控制（随机/循环/上一首/下一首）、「队列 / 歌词」切换（歌词跟随播放高亮、自动滚动、点行跳转、编辑/下载入口）；列宽与播放区占比可拖拽并记忆 |
 | `src/components/lyrics-dialogs.tsx` | 歌词编辑器（同一对话框「纯文本 / 对轴」双模式共享状态：默认纯文本用单个多行 textarea 展示整篇歌词、一行一句、系统粘贴，下方显示共 N 行 · 未对轴 M 行；切到对轴或保存时用 LCS 按顺序匹配旧行文本保留时间，冲突时明确提示并停用保存；对轴模式显示时间戳列、未对轴行时间列留空、空格逐行打点与撤销、重新对轴、可改文本与增删行；混合保存、写标签确认）与歌词下载搜索对话框（预填曲目字段、候选来源/时长/同步标记、选中载入编辑器并停在纯文本模式） |
+| `src/components/tag-edit-dialog.tsx` | 属性标签编辑对话框（单曲/多选批量）：预填当前标签、值不一致显示「多个值」；各字段为带曲库建议的输入框，艺术家/流派为 `/` 连接的多值 token 字段（流派含内置常见列表，均可自由输入）；「从文件名填充」单曲填表单、批量给逐首标题/艺术家预览；「还原为原值」恢复打开时快照；保存前确认数量与格式；不支持格式整批拒绝并列出；写入结果逐首报告（部分成功语义） |
 | `src/components/views.tsx` | 全部内容视图：全部音乐、专辑网格与详情、艺术家网格与详情、流派网格与详情、播放列表列表与详情、搜索结果、空曲库引导；定义 `ViewActions` 动作契约；四个详情页共用顶栏搜索词就地过滤（专辑/艺术家/流派过滤时隐藏封面分组，播放列表保留时长汇总与批量移除/复制/移动）；`PlaylistDropOverlay` 在拖拽时浮出可投放的播放列表 |
-| `src/components/track-list.tsx` | 通用曲目行列表：多选（Ctrl/Shift）、右键菜单（播放、加入播放队列、加入播放列表、资源管理器定位）、播放列表内拖拽排序、跨列表拖拽载荷（`TRACK_DRAG_MIME`）、选中变化回调、当前曲目自动滚入视区；`sortable` 时显示可排序表头（标题/艺术家/专辑/流派，视图级不持久化，切视图或切换艺术家/流派详情即重置） |
+| `src/components/track-list.tsx` | 通用曲目行列表：多选（Ctrl/Shift）、右键菜单（播放、加入播放队列、加入播放列表、编辑标签…、资源管理器定位）、播放列表内拖拽排序、跨列表拖拽载荷（`TRACK_DRAG_MIME`）、选中变化回调、当前曲目自动滚入视区；`sortable` 时显示可排序表头（标题/艺术家/专辑/流派，视图级不持久化，切视图或切换艺术家/流派详情即重置） |
 | `src/components/playlist-dialogs.tsx` | `NewPlaylistDialog`（新建播放列表）、`AddTracksDialog`（搜索并多选添加曲目，已存在项置灰）、`CopyMoveDialog`（复制/移动到其他播放列表）、`DeletePlaylistDialog`（删除确认） |
 | `src/components/settings-dialog.tsx` | 设置对话框：主题模式、质感三项、界面缩放、音量、无缝播放（实验）开关、交叉淡化开关与时长、音乐文件夹管理（添加/移除/重扫）、关于；嵌套「高级配色」子对话框（深浅两套色板 + 界面示意） |
 | `src/components/cover.tsx` | 封面缩略图；封面缺失或加载失败时回退 `BrandCover` |
@@ -112,6 +116,7 @@ Localplayer/
 | `src/hooks/use-zoom.ts` | 界面缩放档位（80%–150%），调用 `webview.setZoom`，支持 Ctrl `+`/`-`/`0` |
 | `src/lib/api.ts` | 所有 Tauri 命令的类型化封装、前端类型定义、`coverSrc`（封面文件名 → asset URL） |
 | `src/lib/library.ts` | 专辑/艺术家/流派分组与全局搜索（纯前端派生，不落库） |
+| `src/lib/tags.ts` | 属性标签纯函数：文件名解析 `parseFileName`、多值 `/` 连接与拆分、曲库建议去重、格式白名单与确认文案；测试见 `src/lib/tags.test.ts`（`pnpm test`） |
 | `src/lib/color.ts` | 自定义配色推导：主色 → 深浅两套令牌、令牌清单 `TOKEN_KEYS`、CSS 变量文本生成 |
 | `src/lib/format.ts` | 毫秒 → `m:ss` |
 | `src/lib/lyrics.ts` | LRC 解析（多时间戳、元数据行忽略、无时间戳平铺、混合文件按文件顺序保留全部行）与当前行计算（跳过无时间行，取时间不超过播放位置的带时间行）；纯文本拆行 `splitLyricText`、LCS 时间映射 `mapLyricTimes`、时间顺序冲突检测 `firstTimeOrderConflict`；纯函数测试见 `src/lib/lyrics.test.ts`（`pnpm test`） |
@@ -146,6 +151,7 @@ Localplayer/
 | `src-tauri/src/db.rs` | SQLite：建表、曲目/音乐文件夹/播放列表 CRUD、`kv` 读写、WAL 模式 |
 | `src-tauri/src/scan.rs` | 扫描：遍历音乐文件夹、扩展名白名单、lofty 读标签与内嵌封面、封面落盘、GBK 乱码修复、时长探测、Symphonia 编解码器探测（跳过 Opus）、增量比对与失效清理、进度回调 |
 | `src-tauri/src/lyrics.rs` | 歌词：同目录同名 `.lrc` 优先（UTF-8 → GBK），缺失回退音频标签内嵌歌词（ID3v2 USLT / Vorbis LYRICS / MP4 ©lyr）；LRC 序列化（支持混合：带时间行校验严格递增并写 `[mm:ss.xx]`，无时间行写纯文本）；写 `.lrc`；写标签走「临时副本 → 读回校验 → 原子替换」 |
+| `src-tauri/src/tags.rs` | 属性标签编辑：`TagPatch` 校验与归一化、支持格式判定与 lofty 实际格式探测、写标签走「临时副本 → 只替换五个键 → 读回校验 → 原子替换」并保留其他标签项（歌词/封面/音轨号/碟号/年份/注释） |
 | `src-tauri/src/lyrics_online.rs` | 唯一联网模块：LRCLIB 公开搜索（只取同步歌词）、网易云非官方搜索与歌词接口；固定端点、10 秒超时、解析与错误文案；不做批量抓取 |
 
 职责边界：
@@ -156,7 +162,7 @@ Localplayer/
 
 ## 5. 前端 ↔ Rust 边界
 
-### 5.1 Tauri 命令表（共 38 条）
+### 5.1 Tauri 命令表（共 39 条）
 
 命令名以 `lib.rs` 的 `generate_handler!` 为准，与 `api.ts` 一一对应；Rust 处理函数与命令同名。
 
@@ -174,6 +180,7 @@ Localplayer/
 | `save_lyrics` | `api.saveLyrics` | 校验并序列化歌词行（支持混合：带时间行须严格递增并写时间戳，无时间行写纯文本）、保留原 `.lrc` 的 `[ti:]`/`[offset:]` 元数据，写同目录 `.lrc`；`writeTag` 为真时再写音频内嵌歌词，分别返回标签写入结果 |
 | `search_lyrics` | `api.searchLyrics` | 在线搜索歌词：先 LRCLIB，未命中再网易云；只返回候选，不保存 |
 | `netease_lyrics` | `api.neteaseLyrics` | 按网易云歌曲 id 取 LRC（只用于用户选中的单条结果） |
+| `save_track_tags` | `api.saveTrackTags` | 批量写属性标签：只改补丁出现的字段（标题/艺术家/专辑/专辑艺术家/流派）；整批预检不支持格式并列出文件名（整批拒绝不写任何文件）；逐首临时副本读写校验替换，成功后同步 `tracks` 对应列与 mtime/size；逐首返回 `written / unsupported / failed{message}` |
 | `player_state` | `api.state` | 播放快照：队列、当前曲目、进度、音量、循环、随机 |
 | `play_queue` | `api.playQueue` | 以给定 ids 整体替换播放队列，从 `start` 开始播放 |
 | `play_shuffled` | `api.playShuffled` | 打乱顺序后整体替换队列并播放 |
@@ -250,6 +257,8 @@ Rust（`db.rs` / `player.rs` / `scan.rs` / `lyrics.rs` / `lyrics_online.rs` / `l
 | `TagWriteResult` | Rust + TS | 标签写入结果：`written` / `unsupported` / `failed{message}` |
 | `SaveLyricsResult` | Rust + TS | `save_lyrics` 返回：`.lrc` 路径 + 可空的标签写入结果 |
 | `LyricsCandidate` | Rust + TS | 在线歌词候选：来源、id、标题、艺术家、专辑、时长、是否含时间戳（网易云为 `null`）、可空的歌词文本 |
+| `TrackTagEdit` / `TagPatch` | Rust + TS | `save_track_tags` 的输入：曲目 id + 可空字段 `title/artist/album/album_artist/genre`（只出现改动过的字段）；Rust 侧字段扁平进 `TrackTagEdit` |
+| `TagEditItem` / `TagEditResult` | Rust（`TagEditItem` + `TagEditOutcome`）+ TS | `save_track_tags` 的逐首结果（id、文件名、`written` / `unsupported` / `failed{message}`）与成功/失败计数 |
 
 ## 7. 四条核心数据流
 
@@ -291,6 +300,15 @@ Rust（`db.rs` / `player.rs` / `scan.rs` / `lyrics.rs` / `lyrics_online.rs` / `l
 4. **保存**：`api.saveLyrics(id, lines, writeTag, header)` → `save_lyrics` 用 `serialize_lrc_with_header` 保留原 `.lrc` 的 `[ti:]`/`[offset:]` 等元数据行，并按行序列化混合格式：带时间戳的行生成 `[mm:ss.xx]`（UTF-8、毫秒截断到 10ms）且彼此严格递增，无时间戳行（`time = -1`）写成纯文本行。纯文本模式提交 LCS 映射后的每行时间（未对轴行 -1），底部提示「保存时保留各行现有时间，未对轴行不带时间」；映射后时间顺序冲突时显示冲突提示并禁用保存。对轴模式在前端要求每行有时间戳且严格递增。→ 先写临时文件再替换同目录同名 `.lrc`（已有大小写不同的同名 `.lrc` 则覆盖它）→ 用户确认后 `lyrics::write_embedded` 写标签：只对 lofty 识别出的 MPEG / FLAC / Vorbis / MP4 生效（USLT / LYRICS / ©lyr），其他格式返回 `unsupported`。标签写入先复制到同目录临时文件，在副本上清掉旧的两种歌词键再写入并保存，重新读回校验一致后用 `fs::rename` 替换原文件；失败删除临时文件、原文件不变。结果分 `written / unsupported / failed` 提示，`.lrc` 已写成功时标签失败不影响歌词文件。
 5. **在线下载**：面板「下载歌词」打开搜索对话框，预填当前曲目标题、艺术家、专辑、时长且都可改（改编歌曲找原曲）。`search_lyrics` 在 Rust 侧先查 LRCLIB 公开搜索接口（只保留含 `syncedLyrics` 的非伴奏结果，按时长差排序），未命中再查网易云非官方搜索接口；选中 LRCLIB 候选直接用返回的歌词载入编辑器，选中网易云候选时再调 `netease_lyrics` 取 LRC。全程只有用户点「搜索」/选中时才联网，固定端点、10 秒超时，不上传曲库或其他用户数据；选中后只载入编辑器（停在纯文本模式），不自动保存。失败时提示网络/超时/未找到，用户可改用手动编辑或现有 `.lrc`。
 
+### 7.5 属性标签编辑（标签补丁 → 文件写入 → 曲库同步）
+
+1. **入口**：`TrackList` 右键菜单「编辑标签…」把当前选中曲目交给 `App` 的 `actions.editTags`，`App` 打开 `TagEditDialog`，曲库建议来自全量 `tracks`。单曲预填当前标签；多选时共同值直接显示、不一致的字段显示「多个值」。表单状态在对话框内以打开时快照为基线，「还原为原值」恢复该快照。
+2. **从文件名填充**：`lib/tags.ts` 的 `parseFileName` 为纯函数。单曲把解析结果写入表单；多选时逐首解析，只生成标题与艺术家两列可编辑预览（识别不出艺术家时保留原值），其余字段不动。
+3. **组装补丁**：提交时只为改动的字段生成 `TrackTagEdit`（标题/艺术家/专辑/专辑艺术家/流派，艺术家与流派以 `/` 连接），未改字段不出现；同一批中完全没有改动的曲目不带补丁。保存前在对话框内进入确认步骤，显示将修改的文件数与格式列表，取消不写。
+4. **整批预检**：前端先用 `isEditableTagPath` 检查选中曲目，发现 WAV 等不支持格式时显示文件名并停用保存；后端 `apply_tag_edits` 再次按扩展名与 lofty 实际格式探测整批检查，任一不支持则返回错误并列出文件名，不写任何文件。
+5. **逐首写入与同步**：`tags::write_tags` 在临时副本上只替换五个键、读回校验一致后 `rename` 替换原文件，保留内嵌歌词/封面/音轨号/碟号/年份/注释；成功后取新文件的 mtime/size，`db::update_track_tags` 只更新补丁字段与 mtime/size。失败（只读、锁定、损坏、校验/替换失败）逐首记录，原文件与曲库保持原状。
+6. **结果与刷新**：`save_track_tags` 返回 `{ succeeded, failed, items }`。全部成功时前端 toast 提示并关闭对话框；有失败时在对话框内逐首列出结果并说明部分成功语义。只要有成功项，`App` 调用 `refresh()` 重新读取曲目与文件夹，曲目列表、专辑、艺术家、流派、搜索随之更新；播放列表详情在 `libraryTracks` 变化时重新加载条目（`PlaylistDetailView` 的 effect 依赖），保持同步。
+
 ## 8. 状态与持久化
 
 | 状态 | 存放位置 | 重启后 |
@@ -307,6 +325,7 @@ Rust（`db.rs` / `player.rs` / `scan.rs` / `lyrics.rs` / `lyrics_online.rs` / `l
 | 左列宽度、播放区占比 | `localStorage`：`localplayer.queueWidth`、`localplayer.playerPct` | 保留 |
 | 当前视图、导航历史、搜索词、选中行、列头排序、对话框开关 | 前端组件 `useState` | 不保留（回到「全部音乐」与默认顺序） |
 | 歌词编辑草稿、对轴打点、下载搜索结果 | 前端组件 `useState` | 不保留（关闭对话框即丢弃；保存后写 `.lrc` 与可选的内嵌标签） |
+| 标签编辑表单、逐首填充预览、确认步骤与写入结果 | 前端组件 `useState` | 不保留；确认写入后写音频文件与 SQLite，界面经 `refresh()` 更新 |
 
 ## 9. 常见改动入口
 
@@ -321,18 +340,19 @@ Rust（`db.rs` / `player.rs` / `scan.rs` / `lyrics.rs` / `lyrics_online.rs` / `l
 | 改主题模式（深/浅/跟随系统） | `settings-dialog.tsx` 的 `themeOptions`、`main.tsx` 的 `ThemeProvider` | `index.css` 的 `.dark` 与 `[data-theme]` 规则 |
 | 改右下角悬浮播放组 | `App.tsx` 的 `floatingTracks`、`fabOpen` 与 JSX 末尾按钮组 | 搜索/曲目视图的 `onPlay`/`playShuffled` |
 | 改配色与质感 | `index.css` 令牌、`lib/color.ts` 推导、`use-color-theme.ts`、`use-texture.ts`、`settings-dialog.tsx` 高级配色 | `COLOR_THEMES` 注册表、`[data-theme]` 样式块 |
-| 改右键菜单 | `track-list.tsx` 的 `ContextMenu`；播放列表行的菜单在 `views.tsx` 的 `PlaylistsView` | `api.playlist*` 与 `ViewActions` |
+| 改右键菜单 | `track-list.tsx` 的 `ContextMenu`；播放列表行的菜单在 `views.tsx` 的 `PlaylistsView` | `api.playlist*`、`actions.editTags` 与 `ViewActions` |
 | 改扫描规则（格式、标签、封面、清理） | `scan.rs`（`SUPPORTED_EXTS`、`parse_and_store`、`extract_cover`、`fix_text`、失效清理）、`db.rs` | `scan:done` 的 toast 文案 |
 | 加/改 Tauri 命令 | `lib.rs` 的 `#[tauri::command]` 与 `generate_handler!` | `api.ts` 封装与类型、调用它的 hook/组件 |
 | 改曲目列表列、多选、表头排序、拖拽排序 | `track-list.tsx`（`cols`、`sortable`、`rowClick`、拖拽处理） | `views.tsx` 传入的 `showArtist/showAlbum/showGenre` 与 `sortable`（仅全部音乐/搜索/艺术家详情/流派详情） |
 | 改歌词面板、`.lrc` 解析、编辑/对轴/下载 | `player-queue-panel.tsx` 的 `LyricsPanel`、`lyrics-dialogs.tsx`、`lib/lyrics.ts`、`lyrics.rs`、`lyrics_online.rs`、`lib.rs` 的歌词命令 | `api.ts` 的歌词封装与类型、`GLOSSARY.md` 的「歌词 / 内嵌歌词 / 对轴」、ADR-0012 |
+| 改属性标签编辑（字段、建议、文件名填充、批量语义） | `tag-edit-dialog.tsx`、`lib/tags.ts`、`tags.rs`、`lib.rs` 的 `apply_tag_edits` / `save_track_tags` | `api.ts` 的 `TrackTagEdit` / `saveTrackTags`、`db.rs` 的 `update_track_tags`、`track-list.tsx` 的「编辑标签…」、`views.tsx` 的 `onEditTags`、`GLOSSARY.md` 的「属性标签」、ADR-0013 |
 | 改顶栏、窗口按钮、拖拽区 | `top-bar.tsx`、`tauri.conf.json`（无边框窗口；HTML5 拖拽依赖 `dragDropEnabled: false`）、`src-tauri/capabilities/default.json`（窗口/缩放/对话框权限） | 左列全高布局（ADR-0007） |
 | 改播放列表结构 | `db.rs` 的 `playlist_*`、`lib.rs` 命令、`views.tsx` 的 `PlaylistDetailView`、`playlist-dialogs.tsx` | ADR-0008 的路径关联约定 |
 | 改启动流程、数据目录、SMTC 初始化 | `lib.rs` 的 `run()` / `setup`、`player.rs` 的 `init_smtc` | `tauri.conf.json` 的 asset 协议 scope |
 
 ## 10. 术语与决策
 
-- 术语：以仓库根 `GLOSSARY.md` 为准（曲目、曲库、专辑、艺术家、流派、内嵌封面、歌词、内嵌歌词、对轴、播放队列、播放列表、音乐文件夹、扫描、无缝播放、交叉淡化、配色方案、强调色、自定义配色、质感）。
+- 术语：以仓库根 `GLOSSARY.md` 为准（曲目、曲库、专辑、艺术家、流派、属性标签、内嵌封面、歌词、内嵌歌词、对轴、播放队列、播放列表、音乐文件夹、扫描、无缝播放、交叉淡化、配色方案、强调色、自定义配色、质感）。
 - 决策：见 `docs/adr/`。
   - 0001 桌面壳采用 Tauri 2
   - 0002 音频解码与出声都在 Rust 端
@@ -344,6 +364,7 @@ Rust（`db.rs` / `player.rs` / `scan.rs` / `lyrics.rs` / `lyrics_online.rs` / `l
   - 0010 顶栏统一搜索与无缝播放（实验）原型
   - 0011 交叉淡化：只作用于自动切歌，与无缝播放互斥
   - 0012 歌词下载、编辑与重新对轴：联网例外、来源合规、侧文件 + 标签写入
+  - 0013 属性标签编辑：五个字段、`/` 连接多值、批量只改改动字段、临时副本校验替换、整批拒绝与部分成功
 
 未确认项：`scripts/drive.mjs` 连接 `127.0.0.1:9222` 的 WebView2 远程调试端口，但仓库内没有说明如何以该端口启动应用（通常需要设置 WebView2 的附加浏览器参数），如要长期使用建议补一条启动命令。
 
