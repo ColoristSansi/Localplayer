@@ -8,6 +8,7 @@
 
 Localplayer 是 Windows 桌面端本地音乐播放器：Tauri 2 外壳 + React 19 界面 + Rust 后端
 （Symphonia 解码 → rodio 出声、lofty 读标签、SQLite 存曲库），除用户主动下载歌词外全程离线。
+前端动效使用生产依赖 `motion`（见 ADR-0014），简单悬停/按压/颜色过渡沿用 Tailwind 与 shadcn/ui。
 
 | 命令 | 用途 | 备注 |
 |------|------|------|
@@ -32,7 +33,7 @@ Localplayer/
 ├─ src/                       React 前端
 │  ├─ App.tsx                 视图状态机与页面组装
 │  ├─ main.tsx                React 入口
-│  ├─ index.css               Tailwind v4 + 主题令牌 + 质感样式
+│  ├─ index.css               Tailwind v4 + 主题令牌 + 质感/动效与减少动效样式
 │  ├─ components/             业务组件
 │  │  ├─ top-bar.tsx
 │  │  ├─ player-queue-panel.tsx
@@ -52,6 +53,7 @@ Localplayer/
 │  │  ├─ use-playlists.ts
 │  │  ├─ use-color-theme.ts
 │  │  ├─ use-texture.ts
+│  │  ├─ use-motion.tsx       系统/设置双路减少动效与 MotionConfig
 │  │  └─ use-zoom.ts
 │  └─ lib/                    API 封装与纯函数
 │     ├─ api.ts
@@ -93,26 +95,27 @@ Localplayer/
 
 | 文件 | 职责 |
 |------|------|
-| `src/App.tsx` | 视图状态机（`View` 联合类型）、导航历史、搜索、文件夹选择、右下角悬浮播放组、启动初始化（`initAppInfo()`，失败显示「初始化失败」）；顶栏搜索词在顶层视图走全局搜索、在四个详情页就地过滤（`inDetail`），并决定搜索框占位文案；把 hooks 与视图组件拼成界面；监听曲目拖拽并在左侧浮出播放列表投放面板；持有标签编辑目标曲目并渲染 `TagEditDialog`，保存后调用 `use-library` 的 `refresh()` |
-| `src/main.tsx` | React 挂载；`next-themes` 的 `ThemeProvider`（默认深色）、`TooltipProvider`、sonner `Toaster` |
-| `src/index.css` | Tailwind v4 引入；九套静态配色令牌（`:root`/`.dark` 为经典灰阶，另有 8 套 `[data-theme=...]`）；第十套「自定义」由 `lib/color.ts` 运行时生成并注入 `<style>`；颗粒、光晕、磨砂变量与动画 |
+| `src/App.tsx` | 视图状态机（`View` 联合类型）、导航历史、搜索、文件夹选择、右下角悬浮播放组、启动初始化（`initAppInfo()`，失败显示「初始化失败」）；顶栏搜索词在顶层视图走全局搜索、在四个详情页就地过滤（`inDetail`），并决定搜索框占位文案；把 hooks 与视图组件拼成界面；监听曲目拖拽并在左侧浮出播放列表投放面板；主内容切换用进入过渡（淡入 + 5px 上移 180ms，无退出动画；减少动效时即时），拖拽投放浮层进出由 `AnimatePresence` 包裹；持有标签编辑目标曲目并渲染 `TagEditDialog`，保存后调用 `use-library` 的 `refresh()` |
+| `src/main.tsx` | React 挂载；`next-themes` 的 `ThemeProvider`（默认深色）、`MotionProvider`（系统/设置减少动效、`MotionConfig`、根节点 `data-reduce-motion`）、`TooltipProvider`、sonner `Toaster` |
+| `src/index.css` | Tailwind v4 引入；九套静态配色令牌（`:root`/`.dark` 为经典灰阶，另有 8 套 `[data-theme=...]`）；第十套「自定义」由 `lib/color.ts` 运行时生成并注入 `<style>`；颗粒、光晕、磨砂变量与动画；默认过渡 150ms ease-out、`.shimmer` 流光关键帧、非 `.animate-spin` 的减少动效 CSS 规则 |
 | `src/components/top-bar.tsx` | 顶栏：五个导航项、折叠搜索框（占位文案随当前详情页变化）、扫描进度、设置按钮、窗口最小化/最大化/关闭、空白区拖拽窗口 |
-| `src/components/player-queue-panel.tsx` | 左列播放控制台：大封面（光晕 + `BrandCover` 回退）、进度条、传输控制（随机/循环/上一首/下一首）、「队列 / 歌词」切换（歌词跟随播放高亮、自动滚动、点行跳转、编辑/下载入口）；列宽与播放区占比可拖拽并记忆 |
+| `src/components/player-queue-panel.tsx` | 左列播放控制台：大封面（光晕 + `BrandCover` 回退；换图预加载后新旧双层交叉淡入 200ms，最多保留新旧两层）、进度条、传输控制（随机/循环/上一首/下一首；播放按钮按压缩放 0.94、120ms）、「队列 / 歌词」切换（页签淡入 150ms；歌词跟随播放高亮、自动滚动在减少动效时改为即时定位、编辑/下载入口）；播放中标题流光只在播放且未减少动效时运行；列宽与播放区占比可拖拽并记忆 |
 | `src/components/lyrics-dialogs.tsx` | 歌词编辑器（同一对话框「纯文本 / 对轴」双模式共享状态：默认纯文本用单个多行 textarea 展示整篇歌词、一行一句、系统粘贴，下方显示共 N 行 · 未对轴 M 行；切到对轴或保存时用 LCS 按顺序匹配旧行文本保留时间，冲突时明确提示并停用保存；对轴模式显示时间戳列、未对轴行时间列留空、空格逐行打点与撤销、重新对轴、可改文本与增删行；混合保存、写标签确认）与歌词下载搜索对话框（预填曲目字段、候选来源/时长/同步标记、选中载入编辑器并停在纯文本模式） |
 | `src/components/tag-edit-dialog.tsx` | 属性标签编辑对话框（单曲/多选批量）：预填当前标签、值不一致显示「多个值」；各字段为带曲库建议的输入框，艺术家/流派为 `/` 连接的多值 token 字段（流派含内置常见列表，均可自由输入）；「从文件名填充」单曲填表单、批量给逐首标题/艺术家预览；「还原为原值」恢复打开时快照；保存前确认数量与格式；不支持格式整批拒绝并列出；写入结果逐首报告（部分成功语义） |
-| `src/components/views.tsx` | 全部内容视图：全部音乐、专辑网格与详情、艺术家网格与详情、流派网格与详情、播放列表列表与详情、搜索结果、空曲库引导；定义 `ViewActions` 动作契约；四个详情页共用顶栏搜索词就地过滤（专辑/艺术家/流派过滤时隐藏封面分组，播放列表保留时长汇总与批量移除/复制/移动）；`PlaylistDropOverlay` 在拖拽时浮出可投放的播放列表 |
-| `src/components/track-list.tsx` | 通用曲目行列表：多选（Ctrl/Shift）、右键菜单（播放、加入播放队列、加入播放列表、编辑标签…、资源管理器定位）、播放列表内拖拽排序、跨列表拖拽载荷（`TRACK_DRAG_MIME`）、选中变化回调、当前曲目自动滚入视区；`sortable` 时显示可排序表头（标题/艺术家/专辑/流派，视图级不持久化，切视图或切换艺术家/流派详情即重置） |
+| `src/components/views.tsx` | 全部内容视图：全部音乐、专辑网格与详情、艺术家网格与详情、流派网格与详情、播放列表列表与详情、搜索结果、空曲库引导；定义 `ViewActions` 动作契约；四个详情页共用顶栏搜索词就地过滤（专辑/艺术家/流派过滤时隐藏封面分组，播放列表保留时长汇总与批量移除/复制/移动）；`PlaylistDropOverlay` 在拖拽时浮出可投放的播放列表（滑入淡入 180ms、退出反向、投放目标高亮 150ms ease-out，进出由 `AnimatePresence` 驱动，不影响拖拽与投放逻辑） |
+| `src/components/track-list.tsx` | 通用曲目行列表：多选（Ctrl/Shift）、右键菜单（播放、加入播放队列、加入播放列表、编辑标签…、资源管理器定位）、播放列表内拖拽排序、跨列表拖拽载荷（`TRACK_DRAG_MIME`）、选中变化回调、当前曲目自动滚入视区；`sortable` 时显示可排序表头（标题/艺术家/专辑/流派，视图级不持久化，切视图或切换艺术家/流派详情即重置）；曲目行悬停/选中与当前曲目标题用 150ms ease-out 颜色过渡 |
 | `src/components/playlist-dialogs.tsx` | `NewPlaylistDialog`（新建播放列表）、`AddTracksDialog`（搜索并多选添加曲目，已存在项置灰）、`CopyMoveDialog`（复制/移动到其他播放列表）、`DeletePlaylistDialog`（删除确认） |
-| `src/components/settings-dialog.tsx` | 设置对话框：主题模式、质感三项、界面缩放、音量、无缝播放（实验）开关、交叉淡化开关与时长、音乐文件夹管理（添加/移除/重扫）、关于；嵌套「高级配色」子对话框（深浅两套色板 + 界面示意） |
+| `src/components/settings-dialog.tsx` | 设置对话框：主题模式、质感三项、界面缩放、「减少动效」开关（说明：系统「减少动态效果」或开关任一生效，加载指示保留）、音量、无缝播放（实验）开关、交叉淡化开关与时长、音乐文件夹管理（添加/移除/重扫）、关于；嵌套「高级配色」子对话框（深浅两套色板 + 界面示意） |
 | `src/components/cover.tsx` | 封面缩略图；封面缺失或加载失败时回退 `BrandCover` |
 | `src/components/brand-cover.tsx` | 无封面占位：按名称取色相的渐变 + 黑胶同心环 + LOCALPLAYER 字标 |
 | `src/components/transport-icons.tsx` | 自绘锐角播放控制图标（播放/暂停/跳转/随机/循环/音量），替代 lucide 圆头风格 |
-| `src/components/ui/` | shadcn/ui 基础组件（Button、Dialog、ContextMenu、Select、Slider、Tabs 等），只放通用样式，不含业务逻辑，不逐个展开 |
+| `src/components/ui/` | shadcn/ui 基础组件（Button、Dialog、ContextMenu、Select、Slider、Tabs 等），只放通用样式，不含业务逻辑，不逐个展开；弹层统一 150ms ease-out，滑块/进度过渡只用颜色或 transform |
 | `src/hooks/use-library.ts` | 读取曲目与音乐文件夹；订阅 `scan:progress` / `scan:done` / `library:changed`；另有 1s 轮询 `is_scanning` 兜底启动期错过的事件 |
 | `src/hooks/use-player.ts` | 每 300ms 轮询 `player_state` 得到播放快照，并把所有播放命令封装成方法 |
 | `src/hooks/use-playlists.ts` | 播放列表摘要（名称、曲目数、封面）读取与刷新 |
 | `src/hooks/use-color-theme.ts` | 配色方案注册表 `COLOR_THEMES`；自定义配色的生成/逐项覆盖/重置；写入 `html[data-theme]` 与 `localStorage` |
 | `src/hooks/use-texture.ts` | 质感三项（噪点颗粒/封面光晕/磨砂玻璃）各四档，写入 CSS 变量 `--grain-opacity`、`--glow-opacity`、`--glass-blur` 与 `html[data-glass]` |
+| `src/hooks/use-motion.tsx` | 减少动效状态：`MotionProvider` 合并系统 `prefers-reduced-motion` 与设置开关（`localStorage` 的 `localplayer.reduceMotion`，默认关），配置 motion `MotionConfig` 并写入 `html[data-reduce-motion]`；`useMotionPreference()` 返回开关、setter 与有效减少状态 |
 | `src/hooks/use-zoom.ts` | 界面缩放档位（80%–150%），调用 `webview.setZoom`，支持 Ctrl `+`/`-`/`0` |
 | `src/lib/api.ts` | 所有 Tauri 命令的类型化封装、前端类型定义、`coverSrc`（封面文件名 → asset URL） |
 | `src/lib/library.ts` | 专辑/艺术家/流派分组与全局搜索（纯前端派生，不落库） |
@@ -319,6 +322,7 @@ Rust（`db.rs` / `player.rs` / `scan.rs` / `lyrics.rs` / `lyrics_online.rs` / `l
 | 主题模式（深/浅/跟随系统） | `localStorage`（`next-themes` 的 `theme` 键） | 保留 |
 | 配色方案 / 自定义配色 | `localStorage`：`localplayer.colorTheme`、`localplayer.customTheme` | 保留 |
 | 质感三项 | `localStorage`：`localplayer.texture` | 保留 |
+| 减少动效开关 | `localStorage`：`localplayer.reduceMotion`（默认关闭） | 保留；与系统 `prefers-reduced-motion` 任一生效即减少动效 |
 | 界面缩放 | `localStorage`：`localplayer.zoom` | 保留 |
 | 无缝播放（实验）开关 | `localStorage`：`localplayer.gapless` | 保留；前端启动时经 `set_gapless` 同步给播放引擎（引擎内默认关闭）。开启交叉淡化时自动置 0 |
 | 交叉淡化开关与时长 | `localStorage`：`localplayer.crossfade`、`localplayer.crossfadeSecs` | 保留；前端启动时经 `set_crossfade` 同步给播放引擎（引擎内默认关闭，时长默认 3 秒、服务端 clamp 到 1–12） |
@@ -337,6 +341,7 @@ Rust（`db.rs` / `player.rs` / `scan.rs` / `lyrics.rs` / `lyrics_online.rs` / `l
 | 改交叉淡化 | `player.rs` 的 `fade_due` / `maybe_fade` / `start_fade` / `end_fade` / `finish_fade`、`Fade` 与 `Players`（双 Player 槽位）、`lib.rs` 的 `set_crossfade` | `settings-dialog.tsx` 开关与时长滑杆、`App.tsx` 的 localStorage 状态与互斥、`api.ts`、ADR-0011 |
 | 改顶栏搜索/详情页过滤 | `App.tsx` 的 `inDetail` 与 `searchPlaceholder`、`lib/library.ts` 的 `filterTracks` | `top-bar.tsx` 占位文案、`views.tsx` 各详情页的 `filter` 属性与可见条目 |
 | 改设置项 | `settings-dialog.tsx` + 对应 hook 的 `localStorage` 键 | `App.tsx` 的传参与状态 |
+| 改界面动效 / 减少动效 | `src/hooks/use-motion.tsx`、`src/index.css`（默认过渡、shimmer、减少动效规则）、`App.tsx` / `player-queue-panel.tsx` / `views.tsx` 的 motion 用法、`src/components/ui/` 弹层时长缓动 | `settings-dialog.tsx` 的「减少动效」开关；新增动画需同时尊重系统与设置两路减少动效，加载指示用 `.animate-spin`；ADR-0014 |
 | 改主题模式（深/浅/跟随系统） | `settings-dialog.tsx` 的 `themeOptions`、`main.tsx` 的 `ThemeProvider` | `index.css` 的 `.dark` 与 `[data-theme]` 规则 |
 | 改右下角悬浮播放组 | `App.tsx` 的 `floatingTracks`、`fabOpen` 与 JSX 末尾按钮组 | 搜索/曲目视图的 `onPlay`/`playShuffled` |
 | 改配色与质感 | `index.css` 令牌、`lib/color.ts` 推导、`use-color-theme.ts`、`use-texture.ts`、`settings-dialog.tsx` 高级配色 | `COLOR_THEMES` 注册表、`[data-theme]` 样式块 |
@@ -352,7 +357,7 @@ Rust（`db.rs` / `player.rs` / `scan.rs` / `lyrics.rs` / `lyrics_online.rs` / `l
 
 ## 10. 术语与决策
 
-- 术语：以仓库根 `GLOSSARY.md` 为准（曲目、曲库、专辑、艺术家、流派、属性标签、内嵌封面、歌词、内嵌歌词、对轴、播放队列、播放列表、音乐文件夹、扫描、无缝播放、交叉淡化、配色方案、强调色、自定义配色、质感）。
+- 术语：以仓库根 `GLOSSARY.md` 为准（曲目、曲库、专辑、艺术家、流派、属性标签、内嵌封面、歌词、内嵌歌词、对轴、播放队列、播放列表、音乐文件夹、扫描、无缝播放、交叉淡化、配色方案、强调色、自定义配色、质感、减少动效）。
 - 决策：见 `docs/adr/`。
   - 0001 桌面壳采用 Tauri 2
   - 0002 音频解码与出声都在 Rust 端
@@ -365,6 +370,7 @@ Rust（`db.rs` / `player.rs` / `scan.rs` / `lyrics.rs` / `lyrics_online.rs` / `l
   - 0011 交叉淡化：只作用于自动切歌，与无缝播放互斥
   - 0012 歌词下载、编辑与重新对轴：联网例外、来源合规、侧文件 + 标签写入
   - 0013 属性标签编辑：五个字段、`/` 连接多值、批量只改改动字段、临时副本校验替换、整批拒绝与部分成功
+  - 0014 界面动效系统：引入 motion、克制动效与「系统或设置」双路减少动效
 
 未确认项：`scripts/drive.mjs` 连接 `127.0.0.1:9222` 的 WebView2 远程调试端口，但仓库内没有说明如何以该端口启动应用（通常需要设置 WebView2 的附加浏览器参数），如要长期使用建议补一条启动命令。
 

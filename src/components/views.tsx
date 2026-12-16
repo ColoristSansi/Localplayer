@@ -13,6 +13,7 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { Input } from "@/components/ui/input";
+import { useMotionPreference } from "@/hooks/use-motion";
 import { api, type PlaylistEntry, type PlaylistSummary, type Track } from "@/lib/api";
 import {
   artistAlbums,
@@ -39,6 +40,7 @@ import {
   Trash2,
   UserRound,
 } from "lucide-react";
+import { motion } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -821,6 +823,7 @@ export function PlaylistDropOverlay({
   onAdd: (playlistId: number, ids: number[]) => void;
 }) {
   const [over, setOver] = useState<number | null>(null);
+  const { reduced } = useMotionPreference();
 
   const drop = (e: React.DragEvent, playlistId: number) => {
     e.preventDefault();
@@ -834,7 +837,17 @@ export function PlaylistDropOverlay({
   };
 
   return (
-    <div className="fixed top-14 left-3 z-50 w-56 rounded-lg border bg-card/95 p-1.5 shadow-xl backdrop-blur">
+    <motion.div
+      initial={reduced ? false : { opacity: 0, x: -8 }}
+      animate={{ opacity: 1, x: 0 }}
+      exit={
+        reduced
+          ? { opacity: 1, x: 0, pointerEvents: "none" }
+          : { opacity: 0, x: -8, pointerEvents: "none" }
+      }
+      transition={reduced ? { duration: 0 } : { duration: 0.18, ease: "easeOut" }}
+      className="fixed top-14 left-3 z-50 w-56 rounded-lg border bg-card/95 p-1.5 shadow-xl backdrop-blur"
+    >
       <div className="px-1.5 pb-1 text-[11px] text-muted-foreground">拖到播放列表</div>
       <div className="max-h-64 space-y-0.5 overflow-y-auto">
         {playlists.map((p) => (
@@ -851,7 +864,7 @@ export function PlaylistDropOverlay({
             }}
             onDrop={(e) => drop(e, p.id)}
             className={cn(
-              "flex items-center justify-between rounded px-2 py-1.5 text-xs",
+              "flex items-center justify-between rounded px-2 py-1.5 text-xs transition-[background-color,color,box-shadow] duration-150 ease-out",
               over === p.id
                 ? "bg-accent text-foreground ring-1 ring-brand/50"
                 : "hover:bg-accent/40",
@@ -862,7 +875,7 @@ export function PlaylistDropOverlay({
           </div>
         ))}
       </div>
-    </div>
+    </motion.div>
   );
 }
 

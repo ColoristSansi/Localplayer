@@ -46,6 +46,8 @@ interface SettingsDialogProps {
   onModeReset: (mode: "dark" | "light") => void;
   texture: TextureSettings;
   onTextureLevelChange: (key: TextureKey, level: TextureLevel) => void;
+  reduceMotion: boolean;
+  onReduceMotionChange: (on: boolean) => void;
   info: AppInfo | null;
   folders: string[];
   folderCounts: Record<string, number>;
@@ -194,6 +196,8 @@ export function SettingsDialog({
   onModeReset,
   texture,
   onTextureLevelChange,
+  reduceMotion,
+  onReduceMotionChange,
   info,
   folders,
   folderCounts,
@@ -300,7 +304,18 @@ export function SettingsDialog({
                   重置
                 </Button>
               </Row>
+
+              <Row label="减少动效">
+                <Switch
+                  checked={reduceMotion}
+                  onCheckedChange={onReduceMotionChange}
+                  aria-label="减少动效"
+                />
+              </Row>
             </div>
+            <p className="text-[10px] text-muted-foreground">
+              系统开启「减少动态效果」或此开关开启时生效：装饰动画即时完成，加载指示保留
+            </p>
           </Group>
 
           <Group title="播放">

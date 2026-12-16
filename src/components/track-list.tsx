@@ -243,7 +243,7 @@ export function TrackList({
                   className={cn(
                     cols,
                     onReorder ? "cursor-grab active:cursor-grabbing" : "cursor-default",
-                    "select-none transition-colors",
+                    "select-none transition-colors duration-150 ease-out",
                     selected.has(t.id) && "bg-accent/70",
                     !selected.has(t.id) && "hover:bg-accent/35",
                   )}
@@ -265,7 +265,12 @@ export function TrackList({
                       <span className="text-[11px] tabular-nums text-muted-foreground">{i + 1}</span>
                     )}
                   </div>
-                  <div className={cn("truncate", isCurrent && "font-medium text-brand/90")}>
+                  <div
+                    className={cn(
+                      "truncate transition-colors duration-150 ease-out",
+                      isCurrent && "font-medium text-brand/90",
+                    )}
+                  >
                     {t.title}
                   </div>
                   {showArtist && (

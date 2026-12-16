@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Slider } from "@/components/ui/slider";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { useMotionPreference } from "@/hooks/use-motion";
 import type { Player } from "@/hooks/use-player";
 import { api, coverSrc, type QueueTrack } from "@/lib/api";
 import { formatTime } from "@/lib/format";
@@ -20,6 +21,7 @@ import {
   IconSkipForward,
 } from "@/components/transport-icons";
 import { Download, Pencil, X } from "lucide-react";
+import { motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 const MIN_WIDTH = 260;
@@ -43,33 +45,129 @@ function readPct(): number {
   return Number.isFinite(v) && v >= MIN_PCT && v <= MAX_PCT ? v : 0.5;
 }
 
-function BigCover({ track }: { track?: QueueTrack | null }) {
-  const src = useMemo(() => coverSrc(track?.cover ?? null), [track?.cover]);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [track?.cover]);
+interface CoverLayer {
+  key: string;
+  src: string | null;
+  name: string;
+}
 
-  if (src && !failed) {
-    return (
-      <div className="relative flex h-full w-full items-center justify-center">
+function coverLayer(track?: QueueTrack | null): CoverLayer {
+  const src = coverSrc(track?.cover ?? null);
+  const name = track?.title ?? "Localplayer";
+  return src ? { key: `img:${src}`, src, name } : { key: `brand:${name}`, src: null, name };
+}
+
+function CoverArt({ layer, onError }: { layer: CoverLayer; onError?: () => void }) {
+  return (
+    <>
+      {layer.src && (
         <img
-          src={src}
+          src={layer.src}
           aria-hidden
           draggable={false}
           alt=""
           className="pointer-events-none absolute inset-0 m-auto max-h-full max-w-full scale-110 object-contain"
           style={{ opacity: "var(--glow-opacity, 0.22)", filter: "blur(42px) saturate(1.25)" }}
         />
+      )}
+      {layer.src ? (
         <img
-          src={src}
-          onError={() => setFailed(true)}
+          src={layer.src}
+          onError={onError}
           draggable={false}
           alt=""
           className="relative max-h-full max-w-full rounded-lg object-contain shadow-lg"
         />
+      ) : (
+        <BrandCover name={layer.name} className="h-full w-full rounded-lg" />
+      )}
+    </>
+  );
+}
+
+function BigCover({ track }: { track?: QueueTrack | null }) {
+  const { reduced } = useMotionPreference();
+  const desired = useMemo(() => coverLayer(track), [track?.cover, track?.title]);
+  const [shown, setShown] = useState<CoverLayer>(() => coverLayer(null));
+  const shownRef = useRef(shown);
+  shownRef.current = shown;
+  const [outgoing, setOutgoing] = useState<CoverLayer | null>(null);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+
+  // 换图（封面 URL 变化）后允许重新尝试加载；不覆盖当前图刚发生的失败记录
+  useEffect(() => {
+    setFailedSrc((current) => (current !== null && current !== desired.src ? null : current));
+  }, [desired.src]);
+
+  const target =
+    desired.src && desired.src === failedSrc
+      ? { key: `brand:${desired.name}`, src: null, name: desired.name }
+      : desired;
+
+  // 预加载新封面：成功后再交叉淡入；失败回退 BrandCover；切歌很快时取消上一张的加载
+  useEffect(() => {
+    if (target.key === shownRef.current.key) return;
+    const commit = () => {
+      const prev = shownRef.current;
+      if (prev.key === target.key) return;
+      // 当前图本身加载失败时不把破图叠在上面淡出，直接回退 BrandCover
+      const skipOutgoing = !target.src && prev.src === failedSrc;
+      setOutgoing(!reduced && !skipOutgoing ? prev : null);
+      shownRef.current = target;
+      setShown(target);
+    };
+    if (!target.src) {
+      commit();
+      return;
+    }
+    let cancelled = false;
+    const img = new Image();
+    img.onload = () => {
+      if (!cancelled) commit();
+    };
+    img.onerror = () => {
+      if (!cancelled) setFailedSrc(target.src);
+    };
+    img.src = target.src;
+    return () => {
+      cancelled = true;
+      img.onload = null;
+      img.onerror = null;
+    };
+  }, [target.key, target.src, failedSrc, reduced]);
+
+  useEffect(() => {
+    if (reduced) setOutgoing(null);
+  }, [reduced]);
+
+  return (
+    <div className="relative flex h-full w-full items-center justify-center">
+      <div key={shown.key} className="absolute inset-0 flex items-center justify-center">
+        <CoverArt
+          layer={shown}
+          onError={() => {
+            if (shown.src) setFailedSrc(shown.src);
+          }}
+        />
       </div>
-    );
-  }
-  return <BrandCover name={track?.title ?? "Localplayer"} className="h-full w-full rounded-lg" />;
+      {/* 旧封面在最上层淡出、新封面在下层淡入；只保留一层旧图，快速切歌也不会堆叠 */}
+      {outgoing && !reduced && (
+        <motion.div
+          key={outgoing.key}
+          aria-hidden
+          className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center"
+          initial={{ opacity: 1 }}
+          animate={{ opacity: 0 }}
+          transition={{ duration: 0.2, ease: "easeOut" }}
+          onAnimationComplete={() =>
+            setOutgoing((current) => (current?.key === outgoing.key ? null : current))
+          }
+        >
+          <CoverArt layer={outgoing} />
+        </motion.div>
+      )}
+    </div>
+  );
 }
 
 interface PlayerQueuePanelProps {
@@ -88,6 +186,7 @@ function LyricsPanel({
   onSeek: (ms: number) => void;
 }) {
   const trackId = track?.id ?? null;
+  const { reduced } = useMotionPreference();
   const [raw, setRaw] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [editor, setEditor] = useState<{
@@ -128,8 +227,11 @@ function LyricsPanel({
   // 当前行随 300ms 播放快照居中；暂停时行不变，不会滚动
   useEffect(() => {
     if (active < 0) return;
-    activeRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [active]);
+    activeRef.current?.scrollIntoView({
+      block: "center",
+      behavior: reduced ? "auto" : "smooth",
+    });
+  }, [active, reduced]);
 
   if (trackId == null || !track) {
     return (
@@ -173,7 +275,7 @@ function LyricsPanel({
                 ref={i === active ? activeRef : undefined}
                 onClick={line.time >= 0 ? () => onSeek(line.time) : undefined}
                 className={cn(
-                  "text-center text-xs leading-relaxed transition-colors",
+                  "text-center text-xs leading-relaxed transition-colors duration-150 ease-out",
                   line.time >= 0 && "cursor-pointer hover:text-foreground",
                   i === active
                     ? "font-medium text-brand"
@@ -240,6 +342,7 @@ export function PlayerQueuePanel({ player }: PlayerQueuePanelProps) {
 
   const [seekPreview, setSeekPreview] = useState<number | null>(null);
   const [tab, setTab] = useState<"queue" | "lyrics">("queue");
+  const { reduced } = useMotionPreference();
 
   const position = seekPreview ?? snap?.position_ms ?? 0;
   const hasQueue = queue.length > 0;
@@ -298,7 +401,7 @@ export function PlayerQueuePanel({ player }: PlayerQueuePanelProps) {
         </div>
         <div className="mt-2 shrink-0 space-y-1.5">
           <div className="min-w-0 text-center">
-            <div className={cn("truncate text-sm font-medium", playing && "shimmer")}>
+            <div className={cn("truncate text-sm font-medium", playing && !reduced && "shimmer")}>
               {current?.title ?? "未在播放"}
             </div>
             <div className="truncate text-[11px] text-muted-foreground">
@@ -340,7 +443,11 @@ export function PlayerQueuePanel({ player }: PlayerQueuePanelProps) {
             </Button>
             <Button
               size="icon"
-              className="size-8 rounded-full"
+              className={cn(
+                "size-8 rounded-full",
+                !reduced &&
+                  "transition-[scale,background-color,color] duration-[120ms] ease-out active:scale-[0.94]",
+              )}
               onClick={player.toggle}
               disabled={!hasQueue}
               aria-label={playing ? "暂停" : "播放"}
@@ -410,63 +517,71 @@ export function PlayerQueuePanel({ player }: PlayerQueuePanelProps) {
         )}
       </div>
 
-      {tab === "queue" ? (
-        <ScrollArea className="min-h-0 flex-1">
-          <div className="space-y-0.5 px-2 pb-2">
-            {queue.map((t, i) => (
-              <div
-                key={`${i}-${t.id}`}
-                ref={i === currentIndex ? currentItemRef : undefined}
-                onDoubleClick={() => player.queueJump(i)}
-                className={cn(
-                  "group flex cursor-default items-center gap-2 rounded px-1.5 py-0.5 transition-colors",
-                  i === currentIndex ? "bg-accent/70" : "hover:bg-accent/35",
-                )}
-              >
-                <Cover cover={t.cover} name={t.title} className="size-7 rounded" />
-                <div className="min-w-0 flex-1">
-                  <div
-                    className={cn(
-                      "truncate text-xs",
-                      i === currentIndex && (playing ? "text-brand" : "text-brand/70"),
-                    )}
-                  >
-                    {t.title}
-                  </div>
-                  <div className="truncate text-[11px] text-muted-foreground">{t.artist}</div>
-                </div>
-                <span className="text-[10px] tabular-nums text-muted-foreground">
-                  {formatTime(t.duration_ms)}
-                </span>
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  className="size-5 opacity-0 group-hover:opacity-100"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    player.queueRemove(i);
-                  }}
-                  aria-label="从队列移除"
+      <motion.div
+        key={tab}
+        className="flex min-h-0 flex-1 flex-col"
+        initial={reduced ? false : { opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={reduced ? { duration: 0 } : { duration: 0.15, ease: "easeOut" }}
+      >
+        {tab === "queue" ? (
+          <ScrollArea className="min-h-0 flex-1">
+            <div className="space-y-0.5 px-2 pb-2">
+              {queue.map((t, i) => (
+                <div
+                  key={`${i}-${t.id}`}
+                  ref={i === currentIndex ? currentItemRef : undefined}
+                  onDoubleClick={() => player.queueJump(i)}
+                  className={cn(
+                    "group flex cursor-default items-center gap-2 rounded px-1.5 py-0.5 transition-colors duration-150 ease-out",
+                    i === currentIndex ? "bg-accent/70" : "hover:bg-accent/35",
+                  )}
                 >
-                  <X />
-                </Button>
-              </div>
-            ))}
-            {queue.length === 0 && (
-              <div className="px-2 py-6 text-center text-[11px] text-muted-foreground">
-                队列为空
-              </div>
-            )}
-          </div>
-        </ScrollArea>
-      ) : (
-        <LyricsPanel
-          track={current}
-          positionMs={position}
-          playbackMs={snap?.position_ms ?? 0}
-          onSeek={player.seek}
-        />
-      )}
+                  <Cover cover={t.cover} name={t.title} className="size-7 rounded" />
+                  <div className="min-w-0 flex-1">
+                    <div
+                      className={cn(
+                        "truncate text-xs transition-colors duration-150 ease-out",
+                        i === currentIndex && (playing ? "text-brand" : "text-brand/70"),
+                      )}
+                    >
+                      {t.title}
+                    </div>
+                    <div className="truncate text-[11px] text-muted-foreground">{t.artist}</div>
+                  </div>
+                  <span className="text-[10px] tabular-nums text-muted-foreground">
+                    {formatTime(t.duration_ms)}
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    className="size-5 opacity-0 transition-opacity duration-150 ease-out group-hover:opacity-100"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      player.queueRemove(i);
+                    }}
+                    aria-label="从队列移除"
+                  >
+                    <X />
+                  </Button>
+                </div>
+              ))}
+              {queue.length === 0 && (
+                <div className="px-2 py-6 text-center text-[11px] text-muted-foreground">
+                  队列为空
+                </div>
+              )}
+            </div>
+          </ScrollArea>
+        ) : (
+          <LyricsPanel
+            track={current}
+            positionMs={position}
+            playbackMs={snap?.position_ms ?? 0}
+            onSeek={player.seek}
+          />
+        )}
+      </motion.div>
     </>
   );
 

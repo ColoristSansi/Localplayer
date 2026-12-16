@@ -1,6 +1,7 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { Loader2, MoreHorizontal } from "lucide-react";
 import { IconPlay, IconShuffle } from "@/components/transport-icons";
+import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -28,6 +29,7 @@ import {
 import { TRACK_DRAG_MIME } from "@/components/track-list";
 import { useColorTheme } from "@/hooks/use-color-theme";
 import { useLibrary } from "@/hooks/use-library";
+import { useMotionPreference } from "@/hooks/use-motion";
 import { usePlayer } from "@/hooks/use-player";
 import { usePlaylists } from "@/hooks/use-playlists";
 import { useTexture } from "@/hooks/use-texture";
@@ -74,6 +76,7 @@ export default function App() {
   const { playlists, refresh: refreshPlaylists } = usePlaylists();
   const { setColorTheme, custom, randomize, overrideToken, resetToken, resetMode } = useColorTheme();
   const { texture, setLevel: setTextureLevel } = useTexture();
+  const { reduced, reduceMotion, setReduceMotion } = useMotionPreference();
   const [gapless, setGapless] = useState(() => localStorage.getItem("localplayer.gapless") === "1");
   const [crossfade, setCrossfade] = useState(
     () => localStorage.getItem("localplayer.crossfade") === "1",
@@ -338,6 +341,31 @@ export default function App() {
       ? tracks
       : null;
 
+  // 主内容进入动画的身份：视图（含详情键）或搜索/空态切换；同一视图内改搜索词不重播
+  const viewKey = !booted
+    ? "boot"
+    : searchActive
+      ? "search"
+      : libraryEmpty
+        ? "empty"
+        : view.kind === "album"
+          ? album
+            ? `album:${view.key}`
+            : "albums"
+          : view.kind === "artist"
+            ? artist
+              ? `artist:${view.name}`
+              : "artists"
+            : view.kind === "genre"
+              ? genre
+                ? `genre:${view.name}`
+                : "genres"
+              : view.kind === "playlist"
+                ? playlist
+                  ? `playlist:${view.id}`
+                  : "playlists"
+                : view.kind;
+
   let content: React.ReactNode;
   if (!booted) {
     content = (
@@ -432,7 +460,15 @@ export default function App() {
         <main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           <ScrollArea className="min-h-0 flex-1">
             <div className={cn("px-3", floatingTracks && floatingTracks.length > 0 ? "pb-20" : "pb-3")}>
-              {content}
+              {/* 只做进入动画，不等待退出，避免拖慢导航 */}
+              <motion.div
+                key={viewKey}
+                initial={reduced ? false : { opacity: 0, y: 5 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={reduced ? { duration: 0 } : { duration: 0.18, ease: "easeOut" }}
+              >
+                {content}
+              </motion.div>
             </div>
           </ScrollArea>
           {floatingTracks && floatingTracks.length > 0 && (
@@ -440,7 +476,7 @@ export default function App() {
               <div className="group pointer-events-auto flex flex-col items-end gap-1.5">
                 <div
                   className={cn(
-                    "flex flex-col items-end gap-1.5 transition-all duration-150",
+                    "flex flex-col items-end gap-1.5 transition-[translate,opacity] duration-150 ease-out",
                     fabOpen
                       ? "pointer-events-auto translate-y-0 opacity-100"
                       : "pointer-events-none translate-y-2 opacity-0 group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100",
@@ -514,6 +550,8 @@ export default function App() {
         onModeReset={resetMode}
         texture={texture}
         onTextureLevelChange={setTextureLevel}
+        reduceMotion={reduceMotion}
+        onReduceMotionChange={setReduceMotion}
         info={info}
         folders={folders}
         folderCounts={folderCounts}
@@ -539,9 +577,15 @@ export default function App() {
         onCrossfadeChange={changeCrossfade}
         onCrossfadeSecsChange={changeCrossfadeSecs}
       />
-      {draggingTracks && playlists.length > 0 && (
-        <PlaylistDropOverlay playlists={playlists} onAdd={actions.addIdsToPlaylist} />
-      )}
+      <AnimatePresence>
+        {draggingTracks && playlists.length > 0 && (
+          <PlaylistDropOverlay
+            key="playlist-drop-overlay"
+            playlists={playlists}
+            onAdd={actions.addIdsToPlaylist}
+          />
+        )}
+      </AnimatePresence>
       <div className="grain-overlay" aria-hidden />
     </div>
   );
