@@ -62,6 +62,8 @@ Localplayer/
 │     ├─ format.ts
 │     ├─ lyrics.ts
 │     ├─ tags.ts
+│     ├─ lyrics.test.ts       歌词纯函数测试（pnpm test）
+│     ├─ tags.test.ts         标签文件名解析测试（pnpm test）
 │     └─ utils.ts
 ├─ src-tauri/
 │  ├─ src/
@@ -118,7 +120,7 @@ Localplayer/
 | `src/hooks/use-motion.tsx` | 减少动效状态：`MotionProvider` 合并系统 `prefers-reduced-motion` 与设置开关（`localStorage` 的 `localplayer.reduceMotion`，默认关），配置 motion `MotionConfig` 并写入 `html[data-reduce-motion]`；`useMotionPreference()` 返回开关、setter 与有效减少状态 |
 | `src/hooks/use-zoom.ts` | 界面缩放档位（80%–150%），调用 `webview.setZoom`，支持 Ctrl `+`/`-`/`0` |
 | `src/lib/api.ts` | 所有 Tauri 命令的类型化封装、前端类型定义、`coverSrc`（封面文件名 → asset URL） |
-| `src/lib/library.ts` | 专辑/艺术家/流派分组与全局搜索（纯前端派生，不落库） |
+| `src/lib/library.ts` | 专辑/艺术家/流派分组、全局搜索 `searchAll` 与顶栏详情页就地过滤 `filterTracks`（纯前端派生，不落库） |
 | `src/lib/tags.ts` | 属性标签纯函数：文件名解析 `parseFileName`、多值 `/` 连接与拆分、曲库建议去重、格式白名单与确认文案；测试见 `src/lib/tags.test.ts`（`pnpm test`） |
 | `src/lib/color.ts` | 自定义配色推导：主色 → 深浅两套令牌、令牌清单 `TOKEN_KEYS`、CSS 变量文本生成 |
 | `src/lib/format.ts` | 毫秒 → `m:ss` |
@@ -241,7 +243,7 @@ Localplayer/
 
 ### 6.2 关键类型
 
-Rust（`db.rs` / `player.rs` / `scan.rs` / `lyrics.rs` / `lyrics_online.rs` / `lib.rs`）与 TS（`api.ts`）基本一一对应：
+Rust（`db.rs` / `player.rs` / `scan.rs` / `lyrics.rs` / `lyrics_online.rs` / `tags.rs` / `lib.rs`）与 TS（`api.ts`）基本一一对应：
 
 | 类型 | 侧 | 含义 |
 |------|----|------|
@@ -263,7 +265,7 @@ Rust（`db.rs` / `player.rs` / `scan.rs` / `lyrics.rs` / `lyrics_online.rs` / `l
 | `TrackTagEdit` / `TagPatch` | Rust + TS | `save_track_tags` 的输入：曲目 id + 可空字段 `title/artist/album/album_artist/genre`（只出现改动过的字段）；Rust 侧字段扁平进 `TrackTagEdit` |
 | `TagEditItem` / `TagEditResult` | Rust（`TagEditItem` + `TagEditOutcome`）+ TS | `save_track_tags` 的逐首结果（id、文件名、`written` / `unsupported` / `failed{message}`）与成功/失败计数 |
 
-## 7. 四条核心数据流
+## 7. 五条核心数据流
 
 ### 7.1 扫描入库（`scan.rs` → `db.rs` → 前端刷新）
 
