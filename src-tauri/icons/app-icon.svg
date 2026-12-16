@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bgD" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1d1d22"/>
+      <stop offset="1" stop-color="#0a0a0d"/>
+    </linearGradient>
+    <linearGradient id="amD" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fde68a"/>
+      <stop offset="0.55" stop-color="#fbbf24"/>
+      <stop offset="1" stop-color="#f59e0b"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#bgD)"/>
+  <rect x="1.5" y="1.5" width="253" height="253" rx="56.5" fill="none" stroke="rgba(255,255,255,0.07)" stroke-width="3"/>
+  <rect x="36" y="94" width="24" height="68" rx="12" fill="url(#amD)" opacity="0.78"/>
+  <rect x="76" y="62" width="24" height="132" rx="12" fill="url(#amD)" opacity="0.94"/>
+  <rect x="116" y="40" width="24" height="176" rx="12" fill="url(#amD)"/>
+  <rect x="156" y="62" width="24" height="132" rx="12" fill="url(#amD)" opacity="0.94"/>
+  <rect x="196" y="94" width="24" height="68" rx="12" fill="url(#amD)" opacity="0.78"/>
+</svg>
