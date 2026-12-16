@@ -32,7 +32,8 @@ Localplayer 是 Windows 桌面端本地音乐播放器：Tauri 2 外壳 + React 
 Localplayer/
 ├─ src/                       React 前端
 │  ├─ App.tsx                 视图状态机与页面组装
-│  ├─ main.tsx                React 入口
+│  ├─ main.tsx                React 入口：按窗口 label 动态加载主界面或迷你窗分块
+│  ├─ mini.tsx                迷你播放窗口独立轻量入口
 │  ├─ index.css               Tailwind v4 + 主题令牌 + 质感/动效与减少动效样式
 │  ├─ components/             业务组件
 │  │  ├─ top-bar.tsx
@@ -74,11 +75,13 @@ Localplayer/
 │  │  ├─ scan.rs              扫描与标签/封面提取、Opus 编解码器探测
 │  │  ├─ lyrics.rs            歌词读取（.lrc → 内嵌标签）、LRC 序列化、侧文件与标签安全写入
 │  │  ├─ tags.rs             属性标签编辑：字段补丁校验、临时副本读写校验替换、支持格式预检
-│  │  └─ lyrics_online.rs     LRCLIB / 网易云歌词搜索与抓取（唯一联网模块）
+│  │  ├─ lyrics_online.rs     LRCLIB / 网易云歌词搜索与抓取（唯一联网模块）
+│  │  └─ taskbar.rs           Windows 任务栏缩略图按钮（Win32 子类化 + 系统图标字体 GDI 渲染，自绘字形回退）
 │  ├─ tests/fixtures/       歌词标签测试用微型音频（ffmpeg 生成 mp3/flac/m4a/ogg/wav）
 │  ├─ Cargo.toml
 │  ├─ build.rs               Tauri 构建脚本
-│  ├─ capabilities/default.json  Tauri 2 权限清单（窗口控制、缩放、目录对话框）
+│  ├─ capabilities/default.json  Tauri 2 权限清单（主窗口：窗口控制、缩放、目录对话框）
+│  ├─ capabilities/mini.json     迷你播放窗口的最小权限（仅允许拖动区 start-dragging）
 │  ├─ tauri.conf.json         窗口、打包、asset 协议
 │  └─ icons/
 ├─ index.html                前端入口页
@@ -98,9 +101,10 @@ Localplayer/
 | 文件 | 职责 |
 |------|------|
 | `src/App.tsx` | 视图状态机（`View` 联合类型）、导航历史、搜索、文件夹选择、右下角悬浮播放组、启动初始化（`initAppInfo()`，失败显示「初始化失败」）；顶栏搜索词在顶层视图走全局搜索、在四个详情页就地过滤（`inDetail`），并决定搜索框占位文案；把 hooks 与视图组件拼成界面；监听曲目拖拽并在左侧浮出播放列表投放面板；主内容切换用进入过渡（淡入 + 5px 上移 180ms，无退出动画；减少动效时即时），拖拽投放浮层进出由 `AnimatePresence` 包裹；持有标签编辑目标曲目并渲染 `TagEditDialog`，保存后调用 `use-library` 的 `refresh()` |
-| `src/main.tsx` | React 挂载；`next-themes` 的 `ThemeProvider`（默认深色）、`MotionProvider`（系统/设置减少动效、`MotionConfig`、根节点 `data-reduce-motion`）、`TooltipProvider`、sonner `Toaster` |
+| `src/main.tsx` | React 挂载；按窗口 label 动态加载分块：`main` 加载完整 `App`（包 `MotionProvider`、`TooltipProvider`、sonner `Toaster`），`mini` 只加载 `MiniPlayer` 并包 `MotionProvider`（不挂载 App/曲库/对话框）；`next-themes` 的 `ThemeProvider`（默认深色）统一包裹两个入口；加载分块前先铺 html 背景色避免白屏 |
+| `src/mini.tsx` | 280×64 迷你播放窗口的独立轻量入口：左侧约 46px 圆角封面（`Cover`，缺失回退 `BrandCover`），中间信息区内截断且水平居中的标题与艺术家（`relative` 高 36px 垂直居中），最右侧固定一个 `icon-xs`「关闭」按钮始终可见（不随悬停变化，点击即回主窗口、播放继续）；不含进度条与时长；整窗悬停（根节点 `group`）时信息区交叉淡变：标题/艺术家 150ms 渐隐到 `opacity 0`，上一首/播放暂停/下一首（28px 按钮）150ms 渐显并可点，移出反向，`useMotionPreference().reduced` 时即时；无遮罩背景；控件层 `pointer-events-none`、按钮仅悬停时可点，未悬停不可点且不进 Tab 序；封面/文字/空白挂 `data-tauri-drag-region`；复用 `useColorTheme` 并监听 `storage` 同步主题 |
 | `src/index.css` | Tailwind v4 引入；九套静态配色令牌（`:root`/`.dark` 为经典灰阶，另有 8 套 `[data-theme=...]`）；第十套「自定义」由 `lib/color.ts` 运行时生成并注入 `<style>`；颗粒、光晕、磨砂变量与动画；默认过渡 150ms ease-out、`.shimmer` 流光关键帧、非 `.animate-spin` 的减少动效 CSS 规则 |
-| `src/components/top-bar.tsx` | 顶栏：五个导航项、折叠搜索框（占位文案随当前详情页变化）、扫描进度、设置按钮、窗口最小化/最大化/关闭、空白区拖拽窗口 |
+| `src/components/top-bar.tsx` | 顶栏：五个导航项、折叠搜索框（占位文案随当前详情页变化）、扫描进度、设置按钮、迷你播放器入口按钮、窗口最小化/最大化/关闭、空白区拖拽窗口 |
 | `src/components/player-queue-panel.tsx` | 左列播放控制台：大封面（光晕 + `BrandCover` 回退；换图预加载后新旧双层交叉淡入 200ms，最多保留新旧两层）、进度条、传输控制（随机/循环/上一首/下一首；播放按钮按压缩放 0.94、120ms）、「队列 / 歌词」切换（页签淡入 150ms；歌词跟随播放高亮、自动滚动在减少动效时改为即时定位、编辑/下载入口）；播放中标题流光只在播放且未减少动效时运行；列宽与播放区占比可拖拽并记忆 |
 | `src/components/lyrics-dialogs.tsx` | 歌词编辑器（同一对话框「纯文本 / 对轴」双模式共享状态：默认纯文本用单个多行 textarea 展示整篇歌词、一行一句、系统粘贴，下方显示共 N 行 · 未对轴 M 行；切到对轴或保存时用 LCS 按顺序匹配旧行文本保留时间，冲突时明确提示并停用保存；对轴模式显示时间戳列、未对轴行时间列留空、空格逐行打点与撤销、重新对轴、可改文本与增删行；混合保存、写标签确认）与歌词下载搜索对话框（预填曲目字段、候选来源/时长/同步标记、选中载入编辑器并停在纯文本模式） |
 | `src/components/tag-edit-dialog.tsx` | 属性标签编辑对话框（单曲/多选批量）：预填当前标签、值不一致显示「多个值」；各字段为带曲库建议的输入框，艺术家/流派为 `/` 连接的多值 token 字段（流派含内置常见列表，均可自由输入）；「从文件名填充」单曲填表单、批量给逐首标题/艺术家预览；「还原为原值」恢复打开时快照；保存前确认数量与格式；不支持格式整批拒绝并列出；写入结果逐首报告（部分成功语义） |
@@ -113,9 +117,9 @@ Localplayer/
 | `src/components/transport-icons.tsx` | 自绘锐角播放控制图标（播放/暂停/跳转/随机/循环/音量），替代 lucide 圆头风格 |
 | `src/components/ui/` | shadcn/ui 基础组件（Button、Dialog、ContextMenu、Select、Slider、Tabs 等），只放通用样式，不含业务逻辑，不逐个展开；弹层统一 150ms ease-out，滑块/进度过渡只用颜色或 transform |
 | `src/hooks/use-library.ts` | 读取曲目与音乐文件夹；订阅 `scan:progress` / `scan:done` / `library:changed`；另有 1s 轮询 `is_scanning` 兜底启动期错过的事件 |
-| `src/hooks/use-player.ts` | 每 300ms 轮询 `player_state` 得到播放快照，并把所有播放命令封装成方法 |
+| `src/hooks/use-player.ts` | 每 300ms 轮询 `player_state` 得到播放快照，并把所有播放命令封装成方法；主窗口与迷你窗口各自轮询同一快照 |
 | `src/hooks/use-playlists.ts` | 播放列表摘要（名称、曲目数、封面）读取与刷新 |
-| `src/hooks/use-color-theme.ts` | 配色方案注册表 `COLOR_THEMES`；自定义配色的生成/逐项覆盖/重置；写入 `html[data-theme]` 与 `localStorage` |
+| `src/hooks/use-color-theme.ts` | 配色方案注册表 `COLOR_THEMES`；自定义配色的生成/逐项覆盖/重置；写入 `html[data-theme]` 与 `localStorage`；监听 `storage` 事件同步另一窗口（主窗口/迷你窗）的配色改动 |
 | `src/hooks/use-texture.ts` | 质感三项（噪点颗粒/封面光晕/磨砂玻璃）各四档，写入 CSS 变量 `--grain-opacity`、`--glow-opacity`、`--glass-blur` 与 `html[data-glass]` |
 | `src/hooks/use-motion.tsx` | 减少动效状态：`MotionProvider` 合并系统 `prefers-reduced-motion` 与设置开关（`localStorage` 的 `localplayer.reduceMotion`，默认关），配置 motion `MotionConfig` 并写入 `html[data-reduce-motion]`；`useMotionPreference()` 返回开关、setter 与有效减少状态 |
 | `src/hooks/use-zoom.ts` | 界面缩放档位（80%–150%），调用 `webview.setZoom`，支持 Ctrl `+`/`-`/`0` |
@@ -151,8 +155,9 @@ Localplayer/
 | 文件 | 职责 |
 |------|------|
 | `src-tauri/src/main.rs` | 进程入口，调用 `localplayer_lib::run()`；release 下隐藏控制台窗口 |
-| `src-tauri/src/lib.rs` | 应用装配与命令层：`AppState`（db 路径、封面目录、播放引擎、扫描标志）、全部 `#[tauri::command]`、扫描线程调度与事件发射、启动流程（建目录 → 初始化 DB → `engine.restore()` / `init_audio()` / `init_smtc()` → 250ms tick 线程 → 1.2s 后触发一次扫描） |
-| `src-tauri/src/player.rs` | 播放引擎：播放状态机（队列、顺序、索引、循环、随机、音量、进度）、rodio 解码与出声（同一混音器上的 A/B 两个 `Player`）、自动切歌、顺序播放时的无缝播放预挂（实验开关，见 ADR-0010）、自动切歌的交叉淡化（开关与 1–12 秒时长，见 ADR-0011）、SMTC 系统媒体控制、会话持久化与恢复 |
+| `src-tauri/src/lib.rs` | 应用装配与命令层：`AppState`（db 路径、封面目录、播放引擎、扫描标志、退出标志、迷你窗位置与待落库标志）、全部 `#[tauri::command]`、扫描线程调度与事件发射、窗口事件（主窗口关闭到托盘、迷你窗关闭回主窗口、迷你窗移动记忆）、托盘与右键菜单、迷你窗创建/位置夹回/切换、任务栏缩略图按钮注册、启动流程（建目录 → 初始化 DB → `engine.restore()` / `init_audio()` / `init_smtc()` → 管理状态 → 创建隐藏迷你窗 → 注册任务栏按钮 → 建托盘 → 250ms tick 线程（播放引擎、任务栏图标同步、迷你窗位置落库）→ 1.2s 后触发一次扫描） |
+| `src-tauri/src/player.rs` | 播放引擎：播放状态机（队列、顺序、索引、循环、随机、音量、进度）、rodio 解码与出声（同一混音器上的 A/B 两个 `Player`）、自动切歌、顺序播放时的无缝播放预挂（实验开关，见 ADR-0010）、自动切歌的交叉淡化（开关与 1–12 秒时长，见 ADR-0011）、SMTC 系统媒体控制、会话持久化与恢复；`is_playing()` 供任务栏图标同步轻量读取 |
+| `src-tauri/src/taskbar.rs` | Windows 任务栏缩略图按钮：`ITaskbarList3::ThumbBarAddButtons` / `ThumbBarUpdateButtons` 为出现在任务栏的主窗口与迷你窗添加「上一首 / 播放暂停 / 下一首」；子类化窗口过程接收 `WM_COMMAND`（`THBN_CLICKED`）并直接调用引擎方法；`WM_TASKBARBUTTONCREATED` / 显示时补加按钮；运行时用 GDI 16×16 透明 32bpp 位图 + `CreateIconIndirect` 生成图标：优先 `Segoe Fluent Icons`、回退 `Segoe MDL2 Assets` 的官方媒体字形（`U+E892`/`U+E768`/`U+E769`/`U+E893`，`GetTextFaceW` + `GetGlyphIndicesW` 校验可用性，白色抗锯齿字形按墨迹包围盒居中），两者都不可用时输出日志并回退自绘白色描边字形；按播放状态切换播放/暂停图标；不设任务栏进度条（见 ADR-0015） |
 | `src-tauri/src/db.rs` | SQLite：建表、曲目/音乐文件夹/播放列表 CRUD、`kv` 读写、WAL 模式 |
 | `src-tauri/src/scan.rs` | 扫描：遍历音乐文件夹、扩展名白名单、lofty 读标签与内嵌封面、封面落盘、GBK 乱码修复、时长探测、Symphonia 编解码器探测（跳过 Opus）、增量比对与失效清理、进度回调 |
 | `src-tauri/src/lyrics.rs` | 歌词：同目录同名 `.lrc` 优先（UTF-8 → GBK），缺失回退音频标签内嵌歌词（ID3v2 USLT / Vorbis LYRICS / MP4 ©lyr）；LRC 序列化（支持混合：带时间行校验严格递增并写 `[mm:ss.xx]`，无时间行写纯文本）；写 `.lrc`；写标签走「临时副本 → 读回校验 → 原子替换」 |
@@ -164,10 +169,11 @@ Localplayer/
 - SQLite 访问只在 `db.rs`；`scan.rs` 与 `player.rs` 都经它写库。
 - 扫描的遍历/解析逻辑在 `scan.rs`，扫描的线程、防重入与事件在 `lib.rs`。
 - 命令注册、参数转换与跨模块编排在 `lib.rs`，不放业务状态。
+- 窗口与权限：`main` 由 `tauri.conf.json` 创建（无边框主窗口，权限见 `capabilities/default.json`：窗口控制、缩放、拖动、目录对话框）；`mini` 由 `lib.rs` 的 `setup` 用 `WebviewWindowBuilder` 隐藏创建（280×64、置顶、无边框、不可缩放、出现在任务栏，label `mini`），仅由 `capabilities/mini.json` 授予 `core:window:allow-start-dragging`。两窗口的关闭/显示/隐藏与位置由 Rust 侧事件与命令控制，前端不申请额外窗口权限。
 
 ## 5. 前端 ↔ Rust 边界
 
-### 5.1 Tauri 命令表（共 39 条）
+### 5.1 Tauri 命令表（共 41 条）
 
 命令名以 `lib.rs` 的 `generate_handler!` 为准，与 `api.ts` 一一对应；Rust 处理函数与命令同名。
 
@@ -202,6 +208,8 @@ Localplayer/
 | `queue_remove` | `api.queueRemove` | 从播放队列移除指定索引 |
 | `queue_jump` | `api.queueJump` | 跳转到队列中指定索引并播放 |
 | `queue_clear` | `api.queueClear` | 清空播放队列 |
+| `open_mini_player` | `api.openMini` | 恢复迷你窗上次位置（离屏夹回可见工作区；首次为右下角），显示并聚焦迷你窗，隐藏主窗口 |
+| `close_mini_player` | `api.closeMini` | 隐藏迷你窗，显示并聚焦主窗口（播放继续）；迷你窗口的「关闭」按钮与 Alt+F4 关闭路径都走此命令 |
 | `list_playlists` | `api.listPlaylists` | 播放列表摘要：名称、可见曲目数、首个封面 |
 | `playlist_tracks` | `api.playlistTracks` | 播放列表条目（与曲库按路径联表，仅返回可见条目） |
 | `create_playlist` | `api.createPlaylist` | 新建播放列表，可同时加入一批曲目 |
@@ -223,7 +231,7 @@ Localplayer/
 | `scan:done` | `ScanSummary`（`added/updated/removed/total/skipped/errors`）或 `{ error }` | `run_scan` 结束 | 刷新曲库并弹 toast（含 Opus 跳过数与解析失败数） |
 | `library:changed` | 无载荷 | `remove_folder` | 重新读取曲目与文件夹 |
 
-注意：播放状态**不走事件**，`use-player.ts` 以 300ms 轮询 `player_state`；系统媒体键由 `player.rs` 通过 souvlaki 直接接收，不经过前端。
+注意：播放状态**不走事件**，`use-player.ts` 以 300ms 轮询 `player_state`；系统媒体键由 `player.rs` 通过 souvlaki 直接接收，不经过前端。托盘菜单与任务栏缩略图按钮同样在 Rust 侧直接调用 `PlayerEngine` 方法；主窗口与迷你窗口（WebView2 多窗口共享同一主进程）共用同一个 `PlayerEngine` 与同一份 `player_state` 快照。
 
 ## 6. 数据模型
 
@@ -233,7 +241,7 @@ Localplayer/
 |----|------|
 | `tracks` | 曲目。`path` 唯一；标签字段 `title`、`artist`、`album`、`album_artist`、`genre`；`track_no`/`disc_no` 可空；`duration_ms`；`cover` 为封面文件名（指向封面目录）；`mtime`+`size` 用于增量扫描比对；`added_at` |
 | `folders` | 音乐文件夹，`path` 唯一 |
-| `kv` | 键值表；目前只存 `session`（播放会话 JSON） |
+| `kv` | 键值表；存 `session`（播放会话 JSON）与 `mini_pos`（迷你播放窗口物理坐标 `x,y`） |
 | `playlists` | 播放列表：`name`、`created_at` |
 | `playlist_entries` | 播放列表条目：`playlist_id`、`path`、`position`；`UNIQUE(playlist_id, path)` 保证同列表内不重复 |
 
@@ -287,6 +295,7 @@ Rust（`db.rs` / `player.rs` / `scan.rs` / `lyrics.rs` / `lyrics_online.rs` / `t
 6. `lib.rs` 的后台线程每 250ms 调 `engine.tick()`：把 rodio 实际播放位置写回 `position_ms`；播放器播完且 `playing` 时 `advance_auto()` 按循环/随机规则切歌（打不开的文件跳过）；每 20 个 tick（约 5 秒）把会话写入 `kv["session"]`。
 7. 前端 `use-player.ts` 每 300ms 调 `player_state` 取 `PlayerSnapshot`；`PlayerQueuePanel` 与各视图据此渲染。进度条拖动先在本地预览，松手才 `seek`。
 8. SMTC（souvlaki）在 `player.rs` 内接收系统媒体键（播放/暂停/切歌/跳转/音量），并同步曲目信息与播放状态。
+9. 托盘右键菜单（播放/暂停、上一首、下一首）与任务栏缩略图按钮（上一首、播放暂停、下一首）在 Rust 侧直接调用同一套 `PlayerEngine` 方法（`toggle` / `prev` / `next`），不经过前端；250ms tick 线程比较 `is_playing()` 变化后调用 `taskbar::sync_playing` 刷新主窗口与迷你窗任务栏按钮的播放/暂停图标。
 
 ### 7.3 播放列表（按文件路径关联曲库，见 ADR-0008）
 
@@ -321,6 +330,7 @@ Rust（`db.rs` / `player.rs` / `scan.rs` / `lyrics.rs` / `lyrics_online.rs` / `t
 | 曲目、音乐文件夹 | SQLite `tracks` / `folders` | 保留；启动增量扫描对齐磁盘 |
 | 播放列表与条目 | SQLite `playlists` / `playlist_entries` | 保留 |
 | 播放队列、当前曲目、进度、循环、随机、音量 | SQLite `kv["session"]` | `restore()` 恢复队列、当前曲目、进度、模式与音量；恢复后为暂停态（`playing=false`、`loaded=false`），点播放才真正加载文件 |
+| 迷你播放窗口位置 | SQLite `kv["mini_pos"]`（物理坐标 `x,y`） | 保留；`WindowEvent::Moved` 先更新内存，由 250ms tick 线程防抖落库（托盘退出前补写）；再次打开时恢复，离屏/越界夹回可见显示器工作区，首开默认主显示器右下角 |
 | 主题模式（深/浅/跟随系统） | `localStorage`（`next-themes` 的 `theme` 键） | 保留 |
 | 配色方案 / 自定义配色 | `localStorage`：`localplayer.colorTheme`、`localplayer.customTheme` | 保留 |
 | 质感三项 | `localStorage`：`localplayer.texture` | 保留 |
@@ -354,12 +364,13 @@ Rust（`db.rs` / `player.rs` / `scan.rs` / `lyrics.rs` / `lyrics_online.rs` / `t
 | 改歌词面板、`.lrc` 解析、编辑/对轴/下载 | `player-queue-panel.tsx` 的 `LyricsPanel`、`lyrics-dialogs.tsx`、`lib/lyrics.ts`、`lyrics.rs`、`lyrics_online.rs`、`lib.rs` 的歌词命令 | `api.ts` 的歌词封装与类型、`GLOSSARY.md` 的「歌词 / 内嵌歌词 / 对轴」、ADR-0012 |
 | 改属性标签编辑（字段、建议、文件名填充、批量语义） | `tag-edit-dialog.tsx`、`lib/tags.ts`、`tags.rs`、`lib.rs` 的 `apply_tag_edits` / `save_track_tags` | `api.ts` 的 `TrackTagEdit` / `saveTrackTags`、`db.rs` 的 `update_track_tags`、`track-list.tsx` 的「编辑标签…」、`views.tsx` 的 `onEditTags`、`GLOSSARY.md` 的「属性标签」、ADR-0013 |
 | 改顶栏、窗口按钮、拖拽区 | `top-bar.tsx`、`tauri.conf.json`（无边框窗口；HTML5 拖拽依赖 `dragDropEnabled: false`）、`src-tauri/capabilities/default.json`（窗口/缩放/对话框权限） | 左列全高布局（ADR-0007） |
+| 改托盘、关闭到托盘、迷你播放窗口、任务栏缩略图按钮 | `lib.rs` 的 `build_tray` / `show_main` / `toggle_main_from_tray` / `quit_app` / `open_mini_player` / `close_mini_player` / `place_mini` / `on_window_event`；`src-tauri/src/taskbar.rs`；`src/mini.tsx`、`src/main.tsx`、`top-bar.tsx` | `capabilities/mini.json`（迷你窗最小权限）、`api.ts` 的 `openMini`/`closeMini`、`use-color-theme.ts` 的跨窗口同步、`GLOSSARY.md` 的「托盘图标 / 迷你播放窗口」、ADR-0015 |
 | 改播放列表结构 | `db.rs` 的 `playlist_*`、`lib.rs` 命令、`views.tsx` 的 `PlaylistDetailView`、`playlist-dialogs.tsx` | ADR-0008 的路径关联约定 |
 | 改启动流程、数据目录、SMTC 初始化 | `lib.rs` 的 `run()` / `setup`、`player.rs` 的 `init_smtc` | `tauri.conf.json` 的 asset 协议 scope |
 
 ## 10. 术语与决策
 
-- 术语：以仓库根 `GLOSSARY.md` 为准（曲目、曲库、专辑、艺术家、流派、属性标签、内嵌封面、歌词、内嵌歌词、对轴、播放队列、播放列表、音乐文件夹、扫描、无缝播放、交叉淡化、配色方案、强调色、自定义配色、质感、减少动效）。
+- 术语：以仓库根 `GLOSSARY.md` 为准（曲目、曲库、专辑、艺术家、流派、属性标签、内嵌封面、歌词、内嵌歌词、对轴、播放队列、播放列表、音乐文件夹、扫描、无缝播放、交叉淡化、配色方案、强调色、自定义配色、质感、减少动效、迷你播放窗口、托盘图标）。
 - 决策：见 `docs/adr/`。
   - 0001 桌面壳采用 Tauri 2
   - 0002 音频解码与出声都在 Rust 端
@@ -373,6 +384,7 @@ Rust（`db.rs` / `player.rs` / `scan.rs` / `lyrics.rs` / `lyrics_online.rs` / `t
   - 0012 歌词下载、编辑与重新对轴：联网例外、来源合规、侧文件 + 标签写入
   - 0013 属性标签编辑：五个字段、`/` 连接多值、批量只改改动字段、临时副本校验替换、整批拒绝与部分成功
   - 0014 界面动效系统：引入 motion、克制动效与「系统或设置」双路减少动效
+  - 0015 托盘图标、关闭到托盘、切换式迷你播放窗口与任务栏缩略图按钮：退出语义、位置记忆、Win32 子类化与窗口/权限边界
 
 未确认项：`scripts/drive.mjs` 连接 `127.0.0.1:9222` 的 WebView2 远程调试端口，但仓库内没有说明如何以该端口启动应用（通常需要设置 WebView2 的附加浏览器参数），如要长期使用建议补一条启动命令。
 

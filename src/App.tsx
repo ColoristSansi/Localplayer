@@ -456,6 +456,9 @@ export default function App() {
           scanning={scanning}
           progress={progress}
           onOpenSettings={() => setSettingsOpen(true)}
+          onOpenMini={() => {
+            api.openMini().catch((e) => toast.error(`打开迷你播放器失败：${e}`));
+          }}
         />
         <main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           <ScrollArea className="min-h-0 flex-1">

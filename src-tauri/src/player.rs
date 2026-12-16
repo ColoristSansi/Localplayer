@@ -1123,6 +1123,10 @@ impl PlayerEngine {
         }
     }
 
+    pub fn is_playing(&self) -> bool {
+        self.inner.lock().unwrap().playing
+    }
+
     pub fn snapshot(&self) -> PlayerSnapshot {
         let inner = self.inner.lock().unwrap();
         PlayerSnapshot {

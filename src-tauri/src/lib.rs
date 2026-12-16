@@ -4,23 +4,50 @@ mod lyrics_online;
 mod player;
 mod scan;
 mod tags;
+mod taskbar;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::menu::{MenuBuilder, MenuItemBuilder};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, Position, State, WebviewUrl,
+    WebviewWindowBuilder, WindowEvent,
+};
 
 use player::{PlayerEngine, PlayerSnapshot, QueueTrack, Repeat};
+
+const MAIN_LABEL: &str = "main";
+const MINI_LABEL: &str = "mini";
+const MINI_WIDTH: f64 = 280.0;
+const MINI_HEIGHT: f64 = 64.0;
+const MINI_MARGIN: f64 = 16.0;
+const MINI_POS_KEY: &str = "mini_pos";
 
 pub struct AppState {
     pub db_path: PathBuf,
     pub covers_dir: PathBuf,
     pub engine: Arc<PlayerEngine>,
     pub scanning: Arc<AtomicBool>,
+    exiting: AtomicBool,
+    mini_pos: Mutex<Option<(i32, i32)>>,
+    mini_pos_dirty: AtomicBool,
+}
+
+impl AppState {
+    fn persist_mini_pos(&self) {
+        let Some((x, y)) = *self.mini_pos.lock().unwrap() else {
+            return;
+        };
+        if let Ok(conn) = db::connect(&self.db_path) {
+            let _ = db::kv_set(&conn, MINI_POS_KEY, &format!("{x},{y}"));
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -405,6 +432,250 @@ fn queue_clear(state: State<'_, AppState>) -> Result<(), String> {
     Ok(())
 }
 
+// ---------- 窗口与托盘 ----------
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct WorkArea {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+impl WorkArea {
+    fn from_monitor(m: &tauri::Monitor) -> Self {
+        let wa = m.work_area();
+        Self {
+            left: wa.position.x,
+            top: wa.position.y,
+            right: wa.position.x + wa.size.width as i32,
+            bottom: wa.position.y + wa.size.height as i32,
+        }
+    }
+}
+
+fn parse_pos(raw: &str) -> Option<(i32, i32)> {
+    let mut parts = raw.split(',');
+    let x = parts.next()?.trim().parse().ok()?;
+    let y = parts.next()?.trim().parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((x, y))
+}
+
+fn load_mini_pos(db_path: &Path) -> Option<(i32, i32)> {
+    let conn = db::connect(db_path).ok()?;
+    let raw = db::kv_get(&conn, MINI_POS_KEY).ok()??;
+    parse_pos(&raw)
+}
+
+fn mini_size(scale: f64) -> (i32, i32) {
+    (
+        (MINI_WIDTH * scale).round() as i32,
+        (MINI_HEIGHT * scale).round() as i32,
+    )
+}
+
+/// 窗口与工作区的重叠面积（无重叠为 0）
+fn overlap_area(area: WorkArea, x: i32, y: i32, w: i32, h: i32) -> i64 {
+    let ix = (x + w).min(area.right) - x.max(area.left);
+    let iy = (y + h).min(area.bottom) - y.max(area.top);
+    if ix > 0 && iy > 0 {
+        ix as i64 * iy as i64
+    } else {
+        0
+    }
+}
+
+/// 计算迷你窗的物理坐标：有保存位置且完整落在某个显示器工作区内则原样恢复；
+/// 离屏/跨屏越界时夹回重叠最大的工作区；首次打开默认放在主显示器（列表首项）右下角。
+/// `monitors` 首项应为主显示器。
+fn place_mini(saved: Option<(i32, i32)>, monitors: &[(WorkArea, f64)]) -> (i32, i32) {
+    let Some(&(first, first_scale)) = monitors.first() else {
+        return saved.unwrap_or((100, 100));
+    };
+
+    let Some((sx, sy)) = saved else {
+        let (w, h) = mini_size(first_scale);
+        let margin = (MINI_MARGIN * first_scale).round() as i32;
+        return (
+            (first.right - w - margin).max(first.left),
+            (first.bottom - h - margin).max(first.top),
+        );
+    };
+
+    // 完整位于某个显示器工作区内：保持原位
+    for &(area, scale) in monitors {
+        let (w, h) = mini_size(scale);
+        if sx >= area.left && sy >= area.top && sx + w <= area.right && sy + h <= area.bottom {
+            return (sx, sy);
+        }
+    }
+
+    // 选重叠面积最大的工作区；完全离屏时回到主显示器
+    let (target, scale) = monitors
+        .iter()
+        .copied()
+        .max_by_key(|&(area, scale)| {
+            let (w, h) = mini_size(scale);
+            overlap_area(area, sx, sy, w, h)
+        })
+        .filter(|&(area, scale)| {
+            let (w, h) = mini_size(scale);
+            overlap_area(area, sx, sy, w, h) > 0
+        })
+        .unwrap_or((first, first_scale));
+    let (w, h) = mini_size(scale);
+    (
+        sx.clamp(target.left, (target.right - w).max(target.left)),
+        sy.clamp(target.top, (target.bottom - h).max(target.top)),
+    )
+}
+
+fn show_main(app: &AppHandle) {
+    if let Some(mini) = app.get_webview_window(MINI_LABEL) {
+        let _ = mini.hide();
+    }
+    if let Some(main) = app.get_webview_window(MAIN_LABEL) {
+        let _ = main.unminimize();
+        let _ = main.show();
+        let _ = main.set_focus();
+    }
+}
+
+fn toggle_main_from_tray(app: &AppHandle) {
+    let main = app.get_webview_window(MAIN_LABEL);
+    let visible = main
+        .as_ref()
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false);
+    let minimized = main
+        .as_ref()
+        .and_then(|w| w.is_minimized().ok())
+        .unwrap_or(false);
+    // 最小化也视为「不在屏幕上」，托盘左键应恢复而不是隐藏
+    if visible && !minimized {
+        if let Some(main) = main {
+            let _ = main.hide();
+        }
+    } else {
+        show_main(app);
+    }
+}
+
+fn quit_app(app: &AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        // 先置退出标志：CloseRequested 拦截据此放行，不再把退出变成隐藏
+        state.exiting.store(true, Ordering::SeqCst);
+        if state.mini_pos_dirty.swap(false, Ordering::SeqCst) {
+            state.persist_mini_pos();
+        }
+    }
+    app.exit(0);
+}
+
+fn build_tray(app: &tauri::App) -> tauri::Result<()> {
+    let play = MenuItemBuilder::with_id("tray-toggle", "播放 / 暂停").build(app)?;
+    let prev = MenuItemBuilder::with_id("tray-prev", "上一首").build(app)?;
+    let next = MenuItemBuilder::with_id("tray-next", "下一首").build(app)?;
+    let show = MenuItemBuilder::with_id("tray-show", "显示主窗口").build(app)?;
+    let quit = MenuItemBuilder::with_id("tray-quit", "退出").build(app)?;
+    let menu = MenuBuilder::new(app)
+        .item(&play)
+        .item(&prev)
+        .item(&next)
+        .separator()
+        .item(&show)
+        .item(&quit)
+        .build()?;
+
+    let mut builder = TrayIconBuilder::with_id("main-tray")
+        .tooltip("Localplayer")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| {
+            let state = app.try_state::<AppState>();
+            match event.id.as_ref() {
+                "tray-toggle" => {
+                    if let Some(state) = &state {
+                        let _ = state.engine.toggle();
+                    }
+                }
+                "tray-prev" => {
+                    if let Some(state) = &state {
+                        let _ = state.engine.prev();
+                    }
+                }
+                "tray-next" => {
+                    if let Some(state) = &state {
+                        let _ = state.engine.next();
+                    }
+                }
+                "tray-show" => show_main(app),
+                "tray-quit" => quit_app(app),
+                _ => {}
+            }
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                toggle_main_from_tray(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
+/// 打开迷你播放窗口（隐藏主窗口）；再次打开时恢复上次位置并夹回可见区域。
+#[tauri::command]
+fn open_mini_player(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let mini = app
+        .get_webview_window(MINI_LABEL)
+        .ok_or("迷你播放窗口尚未创建")?;
+    let mut monitors: Vec<(WorkArea, f64)> = Vec::new();
+    if let Ok(Some(primary)) = mini.primary_monitor() {
+        monitors.push((WorkArea::from_monitor(&primary), primary.scale_factor()));
+    }
+    if let Ok(available) = mini.available_monitors() {
+        for m in &available {
+            let area = WorkArea::from_monitor(m);
+            if !monitors.iter().any(|(a, _)| *a == area) {
+                monitors.push((area, m.scale_factor()));
+            }
+        }
+    }
+    let saved = *state.mini_pos.lock().unwrap();
+    let (x, y) = place_mini(saved, &monitors);
+    if saved != Some((x, y)) {
+        *state.mini_pos.lock().unwrap() = Some((x, y));
+        state.mini_pos_dirty.store(true, Ordering::SeqCst);
+    }
+    let _ = mini.set_position(Position::Physical(PhysicalPosition::new(x, y)));
+    mini.show().map_err(|e| e.to_string())?;
+    let _ = mini.set_focus();
+    if let Some(main) = app.get_webview_window(MAIN_LABEL) {
+        let _ = main.hide();
+    }
+    Ok(())
+}
+
+/// 迷你窗口的「打开主窗口」与「关闭」：隐藏迷你窗并回到主窗口（播放继续）。
+#[tauri::command]
+fn close_mini_player(app: AppHandle) {
+    if let Some(mini) = app.get_webview_window(MINI_LABEL) {
+        let _ = mini.hide();
+    }
+    show_main(&app);
+}
+
 // ---------- 播放列表 ----------
 
 #[derive(Serialize)]
@@ -532,6 +803,39 @@ fn playlist_reorder(
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
+                let app = window.app_handle();
+                let exiting = app
+                    .try_state::<AppState>()
+                    .map(|s| s.exiting.load(Ordering::SeqCst))
+                    .unwrap_or(false);
+                if exiting {
+                    return;
+                }
+                match window.label() {
+                    MAIN_LABEL => {
+                        // 关闭主窗口 = 隐藏到托盘，播放继续
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                    MINI_LABEL => {
+                        // 关闭迷你窗回主窗口，播放继续
+                        api.prevent_close();
+                        let _ = window.hide();
+                        show_main(app);
+                    }
+                    _ => {}
+                }
+            }
+            WindowEvent::Moved(pos) if window.label() == MINI_LABEL => {
+                if let Some(state) = window.app_handle().try_state::<AppState>() {
+                    *state.mini_pos.lock().unwrap() = Some((pos.x, pos.y));
+                    state.mini_pos_dirty.store(true, Ordering::SeqCst);
+                }
+            }
+            _ => {}
+        })
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
@@ -544,7 +848,7 @@ pub fn run() {
             engine.restore();
             engine.init_audio();
 
-            if let Some(window) = app.get_webview_window("main") {
+            if let Some(window) = app.get_webview_window(MAIN_LABEL) {
                 match window.hwnd() {
                     Ok(h) => engine.init_smtc(h.0),
                     Err(e) => eprintln!("获取窗口句柄失败，SMTC 不可用: {e}"),
@@ -561,12 +865,59 @@ pub fn run() {
                 covers_dir,
                 engine: engine.clone(),
                 scanning: scanning.clone(),
+                exiting: AtomicBool::new(false),
+                mini_pos: Mutex::new(load_mini_pos(&db_path)),
+                mini_pos_dirty: AtomicBool::new(false),
             });
 
+            // 迷你播放窗口：启动时隐藏创建，打开时只做位置恢复与显示/隐藏切换
+            let mini = WebviewWindowBuilder::new(app, MINI_LABEL, WebviewUrl::App("index.html".into()))
+                .title("Localplayer")
+                .inner_size(MINI_WIDTH, MINI_HEIGHT)
+                .min_inner_size(MINI_WIDTH, MINI_HEIGHT)
+                .max_inner_size(MINI_WIDTH, MINI_HEIGHT)
+                .resizable(false)
+                .maximizable(false)
+                .minimizable(false)
+                .decorations(false)
+                .always_on_top(true)
+                .skip_taskbar(false)
+                .visible(false)
+                .build()?;
+            if let Some(icon) = app.default_window_icon() {
+                let _ = mini.set_icon(icon.clone());
+            }
+
+            // 任务栏缩略图按钮：主窗口与迷你窗口都注册
+            for label in [MAIN_LABEL, MINI_LABEL] {
+                if let Some(window) = app.get_webview_window(label) {
+                    match window.hwnd() {
+                        Ok(h) => taskbar::register(h.0 as isize, engine.clone()),
+                        Err(e) => eprintln!("{label} 窗口句柄获取失败，任务栏按钮不可用: {e}"),
+                    }
+                }
+            }
+
+            build_tray(app)?;
+
+            let tick_app = app.handle().clone();
             let tick_engine = engine.clone();
-            std::thread::spawn(move || loop {
-                std::thread::sleep(Duration::from_millis(250));
-                tick_engine.tick();
+            std::thread::spawn(move || {
+                let mut last_playing: Option<bool> = None;
+                loop {
+                    std::thread::sleep(Duration::from_millis(250));
+                    tick_engine.tick();
+                    let playing = tick_engine.is_playing();
+                    if last_playing != Some(playing) {
+                        last_playing = Some(playing);
+                        taskbar::sync_playing(playing);
+                    }
+                    if let Some(state) = tick_app.try_state::<AppState>() {
+                        if state.mini_pos_dirty.swap(false, Ordering::SeqCst) {
+                            state.persist_mini_pos();
+                        }
+                    }
+                }
             });
 
             // 启动后 1.2s 触发一次增量扫描（等前端就绪）
@@ -607,6 +958,8 @@ pub fn run() {
             queue_remove,
             queue_jump,
             queue_clear,
+            open_mini_player,
+            close_mini_player,
             list_playlists,
             playlist_tracks,
             create_playlist,
@@ -833,5 +1186,58 @@ mod tests {
         .unwrap();
         assert_eq!(ok["status"], "written");
         assert!(ok.get("message").is_none());
+    }
+
+    fn area(left: i32, top: i32, right: i32, bottom: i32) -> WorkArea {
+        WorkArea {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    #[test]
+    fn parse_pos_requires_exactly_two_integers() {
+        assert_eq!(parse_pos("12,-34"), Some((12, -34)));
+        assert_eq!(parse_pos(" 5 , 6 "), Some((5, 6)));
+        assert_eq!(parse_pos("1,2,3"), None);
+        assert_eq!(parse_pos("1"), None);
+        assert_eq!(parse_pos("a,b"), None);
+    }
+
+    #[test]
+    fn place_mini_defaults_to_bottom_right_of_primary_monitor() {
+        let monitors = [(area(0, 0, 1920, 1040), 1.0)];
+        assert_eq!(place_mini(None, &monitors), (1920 - 280 - 16, 1040 - 64 - 16));
+        // 150% 缩放：窗口物理尺寸与边距一起放大
+        assert_eq!(
+            place_mini(None, &[(area(0, 0, 2880, 1560), 1.5)]),
+            (2880 - 420 - 24, 1560 - 96 - 24)
+        );
+        assert_eq!(place_mini(Some((1, 2)), &[]), (1, 2));
+        assert_eq!(place_mini(None, &[]), (100, 100));
+    }
+
+    #[test]
+    fn place_mini_keeps_visible_saved_position_including_negative_coordinates() {
+        let monitors = [(area(0, 0, 1920, 1040), 1.0), (area(-1280, 0, 0, 720), 1.0)];
+        assert_eq!(place_mini(Some((100, 100)), &monitors), (100, 100));
+        // 左侧副屏（负坐标）
+        assert_eq!(place_mini(Some((-1200, 50)), &monitors), (-1200, 50));
+    }
+
+    #[test]
+    fn place_mini_clamps_offscreen_or_overhanging_position_back_into_view() {
+        let monitors = [(area(0, 0, 1920, 1040), 1.0), (area(-1280, 0, 0, 720), 1.0)];
+        // 完全离屏（副屏已断开）→ 夹回主显示器右下边界
+        assert_eq!(place_mini(Some((5000, 5000)), &monitors), (1640, 976));
+        // 右/下越界 → 越界方向贴边，未越界的轴保持原值
+        assert_eq!(place_mini(Some((1800, 900)), &monitors), (1640, 900));
+        assert_eq!(place_mini(Some((100, 1000)), &monitors), (100, 976));
+        // 副屏左上越界 → 夹进副屏
+        assert_eq!(place_mini(Some((-1300, -50)), &monitors), (-1280, 0));
+        // 跨主/副屏且主要落在副屏：夹进重叠最大的副屏
+        assert_eq!(place_mini(Some((-200, 100)), &monitors), (-280, 100));
     }
 }

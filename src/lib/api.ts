@@ -176,6 +176,8 @@ export const api = {
   queueRemove: (index: number) => invoke<void>("queue_remove", { index }),
   queueJump: (index: number) => invoke<void>("queue_jump", { index }),
   queueClear: () => invoke<void>("queue_clear"),
+  openMini: () => invoke<void>("open_mini_player"),
+  closeMini: () => invoke<void>("close_mini_player"),
 
   listPlaylists: () => invoke<PlaylistSummary[]>("list_playlists"),
   playlistTracks: (playlistId: number) =>

@@ -39,6 +39,22 @@ export function useColorTheme() {
   });
   const [custom, setCustom] = useState<CustomTheme | null>(readCustom);
 
+  // 主窗口与迷你窗口共享 localStorage：另一窗口改动配色时同步过来
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === THEME_KEY) {
+        const saved = localStorage.getItem(THEME_KEY);
+        setColorTheme(
+          COLOR_THEMES.some((t) => t.id === saved) ? (saved as ColorThemeId) : "classic",
+        );
+      } else if (e.key === CUSTOM_KEY) {
+        setCustom(readCustom());
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
   useEffect(() => {
     document.documentElement.dataset.theme = colorTheme;
     localStorage.setItem(THEME_KEY, colorTheme);

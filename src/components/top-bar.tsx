@@ -9,6 +9,7 @@ import {
   ListPlus,
   Loader2,
   Minus,
+  PictureInPicture2,
   Search,
   Settings,
   Square,
@@ -29,6 +30,7 @@ interface TopBarProps {
   scanning: boolean;
   progress: ScanProgress | null;
   onOpenSettings: () => void;
+  onOpenMini: () => void;
 }
 
 const items: { kind: NavKind; label: string; icon: typeof ListMusic }[] = [
@@ -48,6 +50,7 @@ export function TopBar({
   scanning,
   progress,
   onOpenSettings,
+  onOpenMini,
 }: TopBarProps) {
   const win = getCurrentWindow();
   const [searchOpen, setSearchOpen] = useState(query.trim().length > 0);
@@ -140,6 +143,15 @@ export function TopBar({
 
       <Button variant="ghost" size="icon-sm" onClick={onOpenSettings} aria-label="设置">
         <Settings />
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        onClick={onOpenMini}
+        aria-label="迷你播放器"
+        title="迷你播放器"
+      >
+        <PictureInPicture2 />
       </Button>
 
       <div className="flex items-center gap-0.5 pr-0.5">

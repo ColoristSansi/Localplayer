@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "mini",
+  "description": "迷你播放窗口所需的最小权限：仅允许无边框拖动区启动窗口拖动",
+  "windows": ["mini"],
+  "permissions": ["core:window:allow-start-dragging"]
+}
