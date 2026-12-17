@@ -1127,6 +1127,17 @@ impl PlayerEngine {
         self.inner.lock().unwrap().playing
     }
 
+    /// 当前曲目（只克隆一首，供任务栏缩略图等高频轻量读取）
+    pub fn current_track(&self) -> Option<QueueTrack> {
+        let inner = self.inner.lock().unwrap();
+        inner.queue.get(inner.index).cloned()
+    }
+
+    /// 内嵌封面落盘目录（封面文件名为 `tracks.cover`）
+    pub fn covers_dir(&self) -> &std::path::Path {
+        &self.covers_dir
+    }
+
     pub fn snapshot(&self) -> PlayerSnapshot {
         let inner = self.inner.lock().unwrap();
         PlayerSnapshot {

@@ -912,6 +912,8 @@ pub fn run() {
                         last_playing = Some(playing);
                         taskbar::sync_playing(playing);
                     }
+                    // 内部按（id、标题、艺术家、封面）去重，切歌才刷新缩略图与工具提示
+                    taskbar::sync_track(tick_engine.current_track());
                     if let Some(state) = tick_app.try_state::<AppState>() {
                         if state.mini_pos_dirty.swap(false, Ordering::SeqCst) {
                             state.persist_mini_pos();
